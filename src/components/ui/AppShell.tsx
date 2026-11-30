@@ -377,7 +377,7 @@ export function AppShell({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-semibold text-[var(--text-secondary)]">
-                Cycle budget
+                Monthly budget
               </span>
               <span
                 className={`text-[11.5px] font-semibold font-mono tabular-nums ${
@@ -411,7 +411,7 @@ export function AppShell({
               value={safeBudget > 0 ? (totalSpent / safeBudget) * 100 : 0}
               tone={budgetTone}
               size="sm"
-              label="Sidebar cycle budget utilization"
+              label="Sidebar monthly budget utilization"
             />
           </button>
         </div>

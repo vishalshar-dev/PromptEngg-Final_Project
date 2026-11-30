@@ -129,7 +129,10 @@ export function PennyCopilotPanel({
     else if (section === 'shopping') onOpenShopping?.(subTab === 'baskets' ? 'baskets' : 'home');
     else if (section === 'scanner') onOpenScanner?.();
     else if (section === 'wellness') onOpenWellness?.();
-    else if (section === 'insights' && (subTab === 'radar' || subTab === 'prices' || subTab === 'penny')) {
+    else if (
+      section === 'insights' &&
+      (subTab === 'radar' || subTab === 'prices' || subTab === 'penny' || subTab === 'market')
+    ) {
       onSwitchInsightsTab(subTab);
     }
   };

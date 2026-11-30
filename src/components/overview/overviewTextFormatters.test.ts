@@ -17,28 +17,28 @@ test('formatCycleDayCounter produces compact single-line day and remaining count
 test('formatSafeDailySubtext clarifies remaining future days vs final day', () => {
   assert.equal(formatSafeDailySubtext(5, 25, 30), 'For next 5 days');
   assert.equal(formatSafeDailySubtext(1, 29, 30), 'For next 1 day');
-  assert.equal(formatSafeDailySubtext(0, 30, 30), 'Final day of cycle');
+  assert.equal(formatSafeDailySubtext(0, 30, 30), 'Final day of period');
 });
 
 test('buildTrajectorySubtitle reflects only active panels', () => {
   assert.equal(
     buildTrajectorySubtitle({ hasPace: true, hasProjection: false, hasCategory: false }),
-    'Daily burn vs. target'
+    'Daily spend vs. limit'
   );
   assert.equal(
     buildTrajectorySubtitle({ hasPace: true, hasProjection: true, hasCategory: false }),
-    'Daily burn vs. target and cycle-end projection'
+    'Daily spend vs. limit and estimated month-end'
   );
   assert.equal(
     buildTrajectorySubtitle({ hasPace: true, hasProjection: true, hasCategory: true }),
-    'Daily burn vs. target, cycle-end projection, and category watch'
+    'Daily spend vs. limit, estimated month-end, and category watch'
   );
 });
 
-test('formatTrajectoryProjectionTitle avoids redundant estimate wording', () => {
-  assert.equal(formatTrajectoryProjectionTitle('remaining'), 'Cycle-end projection');
-  assert.equal(formatTrajectoryProjectionTitle('even'), 'Cycle-end projection');
-  assert.equal(formatTrajectoryProjectionTitle('overspend'), 'Projected cycle-end overspend');
+test('formatTrajectoryProjectionTitle avoids redundant jargon', () => {
+  assert.equal(formatTrajectoryProjectionTitle('remaining'), 'Estimated month-end');
+  assert.equal(formatTrajectoryProjectionTitle('even'), 'Estimated month-end');
+  assert.equal(formatTrajectoryProjectionTitle('overspend'), 'Estimated month-end overspend');
 });
 
 test('formatRecurringSubtitle capitalizes frequency and deduplicates unit in title', () => {

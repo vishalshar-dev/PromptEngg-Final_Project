@@ -23,6 +23,13 @@ import {
   buildPennyChatSystemInstruction,
   buildQuickLogSystemInstruction,
 } from './src/utils/pennyPrompts.ts';
+import {
+  buildMarketTrendsPrompt,
+  chooseGroqSearchModelCandidates,
+  extractGroqGroundingFromResponse,
+  normalizeMarketTrendsPayload,
+  sanitizeMarketContextInput,
+} from './src/utils/marketTrendsEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -522,6 +529,164 @@ async function runWithGroqFallback(params: {
   throw lastErr;
 }
 
+async function runGroqWebSearch(params: {
+  operationName: string;
+  prompt: string;
+  timeoutMs: number;
+}): Promise<{
+  text: string;
+  model: string;
+  executedTools: unknown;
+}> {
+  const candidates = getGroqKeyCandidates();
+  if (candidates.length === 0) {
+    const err = new Error('No Groq API key is configured on the server.') as Error & {
+      code?: string;
+      status?: number;
+    };
+    err.code = 'MISSING_GROQ_KEY';
+    err.status = 503;
+    throw err;
+  }
+
+  let lastErr: unknown;
+  for (const keyCandidate of candidates) {
+    const catalogIds = await fetchGroqModelCatalog(keyCandidate.key, false);
+    let specs = chooseGroqSearchModelCandidates(catalogIds);
+    let refreshedCatalog = false;
+
+    for (let sIdx = 0; sIdx < specs.length; sIdx++) {
+      const spec = specs[sIdx];
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+
+      try {
+        const payload: Record<string, unknown> = {
+          model: spec.model,
+          messages: [{ role: 'user', content: params.prompt }],
+          max_completion_tokens: 2600,
+          temperature: 0.2,
+        };
+
+        if (spec.mode === 'browser_search') {
+          payload.tools = [{ type: 'browser_search' }];
+          payload.tool_choice = 'required';
+        }
+
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${keyCandidate.key}`,
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+
+        const rawBody = await res.text();
+        let parsedBody: {
+          error?: { message?: string; code?: string; type?: string };
+          choices?: Array<{
+            message?: { content?: string | null; executed_tools?: unknown };
+          }>;
+        } | null = null;
+        try {
+          parsedBody = JSON.parse(rawBody);
+        } catch {
+          parsedBody = null;
+        }
+
+        if (!res.ok) {
+          const errMsg = parsedBody?.error?.message || `Groq web search failed (${res.status}).`;
+          const err = new Error(errMsg) as Error & { status?: number; code?: string };
+          err.status = res.status;
+          err.code = parsedBody?.error?.code || parsedBody?.error?.type || `GROQ_${res.status}`;
+          throw err;
+        }
+
+        const msg = parsedBody?.choices?.[0]?.message;
+        const content = msg?.content;
+        if (typeof content !== 'string' || !content.trim()) {
+          const err = new Error(`Groq search (${spec.model}) returned an empty response.`) as Error & {
+            status?: number;
+            code?: string;
+          };
+          err.status = 502;
+          err.code = 'EMPTY_RESPONSE';
+          throw err;
+        }
+
+        rejectedKeyFingerprints.delete(keyCandidate.fingerprint);
+        clearProviderCooldown('groq');
+        lastProviderDiagnostics.groq = {
+          ok: true,
+          source: keyCandidate.source,
+          model: spec.model,
+          checkedAt: new Date().toISOString(),
+        };
+        return {
+          text: content,
+          model: spec.model,
+          executedTools: msg?.executed_tools,
+        };
+      } catch (err) {
+        lastErr = err;
+        const isAbort = err instanceof DOMException && err.name === 'AbortError';
+        const wrappedErr = isAbort
+          ? Object.assign(new Error(`Groq web search (${spec.model}) timed out.`), {
+              status: 504,
+              code: 'UPSTREAM_TIMEOUT',
+            })
+          : err;
+        const parsed = extractReadableError(wrappedErr);
+        lastProviderDiagnostics.groq = {
+          ok: false,
+          source: keyCandidate.source,
+          model: spec.model,
+          status: parsed.status,
+          code: parsed.code,
+          message: redactSecretValues(parsed.message),
+          checkedAt: new Date().toISOString(),
+        };
+        console.warn(
+          `[${params.operationName}] Groq search (${spec.model} via ${keyCandidate.source}) failed (${parsed.status}): ${redactSecretValues(parsed.message)}`
+        );
+
+        if (isAuthKeyError(parsed.status, parsed.message, parsed.code)) {
+          rejectedKeyFingerprints.add(keyCandidate.fingerprint);
+          break;
+        }
+
+        if (isModelUnavailableError(parsed.status, parsed.message, parsed.code) && !refreshedCatalog) {
+          refreshedCatalog = true;
+          const liveIds = await fetchGroqModelCatalog(keyCandidate.key, true);
+          const refreshed = chooseGroqSearchModelCandidates(liveIds).filter(
+            (item) => item.model !== spec.model
+          );
+          if (refreshed.length > 0) {
+            specs = [spec, ...refreshed];
+            continue;
+          }
+        }
+
+        if (sIdx < specs.length - 1) {
+          await sleep(200);
+          continue;
+        }
+
+        if (isTransientUpstreamError(parsed.status, parsed.message, parsed.code)) {
+          markProviderCooldown('groq');
+        }
+        throw wrappedErr;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  throw lastErr;
+}
+
 async function runReceiptVisionModel(
   ai: GoogleGenAI,
   model: string,
@@ -748,9 +913,14 @@ async function startServer() {
       groqKeySource: groqInfo?.source ?? null,
       geminiKeySources: geminiCandidates.map((c) => c.source),
       groqKeySources: groqCandidates.map((c) => c.source),
-      model: isModelInCooldown('gemini-4-hydrogen') ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen',
+      model: groqConfigured
+        ? GROQ_CHAT_PREFERRED_MODELS[0]
+        : isModelInCooldown('gemini-4-hydrogen')
+          ? 'gemini-3.1-flash-lite'
+          : 'gemini-4-hydrogen',
       pennyModel: groqConfigured ? GROQ_CHAT_PREFERRED_MODELS[0] : 'gemini-3.1-flash-lite',
-      visionFallbackModel: groqConfigured ? GROQ_VISION_PREFERRED_MODELS[0] : 'tesseract-ocr',
+      visionPrimaryModel: groqConfigured ? GROQ_VISION_PREFERRED_MODELS[0] : 'gemini-4-hydrogen',
+      visionFallbackModel: geminiConfigured ? 'gemini-4-hydrogen' : 'tesseract-ocr',
       geminiCooldownSecs: getProviderCooldownSecs('gemini'),
       groqCooldownSecs: getProviderCooldownSecs('groq'),
       diagnostics: lastProviderDiagnostics,
@@ -782,99 +952,13 @@ async function startServer() {
       const startedAt = Date.now();
       const geminiUsable = hasUsableGeminiKey();
       const groqUsable = hasUsableGroqKey();
-      const skipGeminiDueToCooldown =
-        isProviderInCooldown('gemini') && groqUsable && !isProviderInCooldown('groq');
+      const skipGroqDueToCooldown =
+        isProviderInCooldown('groq') && geminiUsable && !isProviderInCooldown('gemini');
 
       let lastErr: unknown = null;
 
-      // 1. Primary Vision: Gemini (with model-level fallback between gemini-4-hydrogen and gemini-3.1-flash-lite)
-      if (geminiUsable && !skipGeminiDueToCooldown) {
-        try {
-          let modelUsed = isModelInCooldown('gemini-4-hydrogen')
-            ? 'gemini-3.1-flash-lite'
-            : 'gemini-4-hydrogen';
-          const response = await runWithGeminiFallback('scan-receipt', async (ai) => {
-            if (isModelInCooldown('gemini-4-hydrogen')) {
-              modelUsed = 'gemini-3.1-flash-lite';
-              return await runReceiptVisionModel(
-                ai,
-                modelUsed,
-                normalizedMime,
-                imageBase64,
-                false,
-                15000
-              );
-            }
-            try {
-              modelUsed = 'gemini-4-hydrogen';
-              const resVision = await runReceiptVisionModel(
-                ai,
-                'gemini-4-hydrogen',
-                normalizedMime,
-                imageBase64,
-                true,
-                5500
-              );
-              clearModelCooldown('gemini-4-hydrogen');
-              return resVision;
-            } catch (primaryErr) {
-              const parsedPrimary = extractReadableError(primaryErr);
-              console.warn(
-                `[scan-receipt] Gemini primary (${modelUsed}) error (${parsedPrimary.status}): ${redactSecretValues(parsedPrimary.message)}`
-              );
-              if (
-                !isTransientUpstreamError(
-                  parsedPrimary.status,
-                  parsedPrimary.message,
-                  parsedPrimary.code
-                )
-              ) {
-                throw primaryErr;
-              }
-              markModelCooldown('gemini-4-hydrogen');
-              await sleep(250);
-              modelUsed = 'gemini-3.1-flash-lite';
-              return await runReceiptVisionModel(
-                ai,
-                modelUsed,
-                normalizedMime,
-                imageBase64,
-                false,
-                15000
-              );
-            }
-          });
-
-          clearProviderCooldown('gemini');
-          console.info(
-            `[scan-receipt] Gemini (${modelUsed}) succeeded in ${Date.now() - startedAt}ms`
-          );
-          const normalized = normalizeReceiptScanPayload(
-            parseJsonResponse(response.text ?? '{}')
-          );
-          res.json({
-            ...normalized,
-            provider: 'gemini',
-            model: modelUsed,
-          });
-          return;
-        } catch (geminiErr) {
-          lastErr = geminiErr;
-          const parsed = extractReadableError(geminiErr);
-          if (isTransientUpstreamError(parsed.status, parsed.message, parsed.code)) {
-            markProviderCooldown('gemini');
-          }
-          if (!groqUsable) {
-            throw geminiErr;
-          }
-          console.warn(
-            `[scan-receipt] Gemini Vision unavailable (${parsed.status}: ${redactSecretValues(parsed.message)}); failing over to Groq Vision.`
-          );
-        }
-      }
-
-      // 2. Secondary Vision Fallback: Groq Vision
-      if (groqUsable && !isProviderInCooldown('groq')) {
+      // 1. Primary Vision: Groq Vision (Llama 4 Scout / Maverick)
+      if (groqUsable && !skipGroqDueToCooldown) {
         try {
           const visionPrompt =
             'You are a precise receipt and grocery-app checkout parser for Indian quick-commerce platforms (Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon Fresh, JioMart) and retail/pharmacy receipts. ' +
@@ -923,8 +1007,95 @@ async function startServer() {
           });
           return;
         } catch (groqErr) {
+          lastErr = groqErr;
+          const parsed = extractReadableError(groqErr);
+          if (!geminiUsable) {
+            throw groqErr;
+          }
+          console.warn(
+            `[scan-receipt] Groq Vision unavailable (${parsed.status}: ${redactSecretValues(parsed.message)}); failing over to Gemini Vision.`
+          );
+        }
+      }
+
+      // 2. Secondary Vision Fallback: Gemini Vision
+      if (geminiUsable && !isProviderInCooldown('gemini')) {
+        try {
+          let modelUsed = isModelInCooldown('gemini-4-hydrogen')
+            ? 'gemini-3.1-flash-lite'
+            : 'gemini-4-hydrogen';
+          const response = await runWithGeminiFallback('scan-receipt', async (ai) => {
+            if (isModelInCooldown('gemini-4-hydrogen')) {
+              modelUsed = 'gemini-3.1-flash-lite';
+              return await runReceiptVisionModel(
+                ai,
+                modelUsed,
+                normalizedMime,
+                imageBase64,
+                false,
+                15000
+              );
+            }
+            try {
+              modelUsed = 'gemini-4-hydrogen';
+              const resVision = await runReceiptVisionModel(
+                ai,
+                'gemini-4-hydrogen',
+                normalizedMime,
+                imageBase64,
+                true,
+                5500
+              );
+              clearModelCooldown('gemini-4-hydrogen');
+              return resVision;
+            } catch (primaryErr) {
+              const parsedPrimary = extractReadableError(primaryErr);
+              console.warn(
+                `[scan-receipt] Gemini fallback (${modelUsed}) error (${parsedPrimary.status}): ${redactSecretValues(parsedPrimary.message)}`
+              );
+              if (
+                !isTransientUpstreamError(
+                  parsedPrimary.status,
+                  parsedPrimary.message,
+                  parsedPrimary.code
+                )
+              ) {
+                throw primaryErr;
+              }
+              markModelCooldown('gemini-4-hydrogen');
+              await sleep(250);
+              modelUsed = 'gemini-3.1-flash-lite';
+              return await runReceiptVisionModel(
+                ai,
+                modelUsed,
+                normalizedMime,
+                imageBase64,
+                false,
+                15000
+              );
+            }
+          });
+
+          clearProviderCooldown('gemini');
+          console.info(
+            `[scan-receipt] Gemini (${modelUsed}) succeeded in ${Date.now() - startedAt}ms`
+          );
+          const normalized = normalizeReceiptScanPayload(
+            parseJsonResponse(response.text ?? '{}')
+          );
+          res.json({
+            ...normalized,
+            provider: 'gemini',
+            model: modelUsed,
+          });
+          return;
+        } catch (geminiErr) {
+          const parsed = extractReadableError(geminiErr);
+          if (isTransientUpstreamError(parsed.status, parsed.message, parsed.code)) {
+            markProviderCooldown('gemini');
+          }
           if (!lastErr) {
-            lastErr = groqErr;
+            lastErr = geminiErr;
           }
         }
       }
@@ -1615,6 +1786,197 @@ async function startServer() {
       }
 
       res.status(status).json({ error: message, code });
+    }
+  });
+
+  app.post('/api/market-trends', async (req: Request, res: Response) => {
+    try {
+      const sanitizedContext = sanitizeMarketContextInput(
+        (req.body as { context?: unknown } | undefined)?.context ?? req.body
+      );
+
+      if (sanitizedContext.focusTopic === 'custom' && !sanitizedContext.customQuery) {
+        res.status(400).json({ error: 'Enter a retail or consumer price topic to search.' });
+        return;
+      }
+
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const prompt = buildMarketTrendsPrompt(sanitizedContext, todayIso);
+
+      const runGroundedMarketModel = async (
+        ai: GoogleGenAI,
+        model: string,
+        timeoutMs: number
+      ) => {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => {
+            const err = new Error(
+              `Google Search grounding (${model}) timed out after ${Math.round(timeoutMs / 1000)}s.`
+            ) as Error & { code?: string; status?: number };
+            err.code = 'UPSTREAM_TIMEOUT';
+            err.status = 504;
+            reject(err);
+          }, timeoutMs);
+        });
+
+        return Promise.race([
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+            },
+          }),
+          timeoutPromise,
+        ]);
+      };
+
+      const startedAt = Date.now();
+      const groqUsable = hasUsableGroqKey();
+      const geminiUsable = hasUsableGeminiKey();
+      const skipGroqDueToCooldown =
+        isProviderInCooldown('groq') && geminiUsable && !isProviderInCooldown('gemini');
+
+      let marketLastErr: unknown = null;
+
+      // 1. Primary Live Search: Groq (compound / gpt-oss browser_search)
+      if (groqUsable && !skipGroqDueToCooldown) {
+        try {
+          const groqSearchPrompt = prompt.replace(
+            'Use Google Search to find the latest verified Indian retail',
+            'Use live web search to find the latest verified Indian retail'
+          );
+          const groqResult = await runGroqWebSearch({
+            operationName: 'market-trends',
+            prompt: groqSearchPrompt,
+            timeoutMs: 26000,
+          });
+
+          const groqGrounding = extractGroqGroundingFromResponse({
+            content: groqResult.text,
+            executedTools: groqResult.executedTools,
+          });
+          const normalized = normalizeMarketTrendsPayload({
+            rawText: groqResult.text,
+            groundingMetadata: groqGrounding,
+            context: sanitizedContext,
+            provider: 'groq',
+            model: groqResult.model,
+          });
+
+          console.info(
+            `[market-trends] Groq web search via ${groqResult.model} (${normalized.sources.length} sources) in ${Date.now() - startedAt}ms`
+          );
+          res.json(normalized);
+          return;
+        } catch (groqErr) {
+          marketLastErr = groqErr;
+          const parsedGroq = extractReadableError(groqErr);
+          console.warn(
+            `[market-trends] Groq search unavailable (${parsedGroq.status}): ${redactSecretValues(parsedGroq.message)}`
+          );
+        }
+      }
+
+      // 2. Secondary Live Search Fallback: Gemini with Google Search Grounding
+      if (geminiUsable && !isProviderInCooldown('gemini')) {
+        try {
+          let modelUsed = isModelInCooldown('gemini-4-hydrogen')
+            ? 'gemini-3.1-flash-lite'
+            : 'gemini-4-hydrogen';
+
+          const response = await runWithGeminiFallback('market-trends', async (ai) => {
+            if (isModelInCooldown('gemini-4-hydrogen')) {
+              modelUsed = 'gemini-3.1-flash-lite';
+              return await runGroundedMarketModel(ai, modelUsed, 15500);
+            }
+
+            try {
+              modelUsed = 'gemini-4-hydrogen';
+              const primaryRes = await runGroundedMarketModel(ai, modelUsed, 14500);
+              clearModelCooldown('gemini-4-hydrogen');
+              return primaryRes;
+            } catch (primaryErr) {
+              const parsedPrimary = extractReadableError(primaryErr);
+              if (
+                !isTransientUpstreamError(
+                  parsedPrimary.status,
+                  parsedPrimary.message,
+                  parsedPrimary.code
+                )
+              ) {
+                throw primaryErr;
+              }
+              markModelCooldown('gemini-4-hydrogen');
+              await sleep(250);
+              modelUsed = 'gemini-3.1-flash-lite';
+              return await runGroundedMarketModel(ai, modelUsed, 15500);
+            }
+          });
+
+          clearProviderCooldown('gemini');
+          const groundingMetadata = response.candidates?.[0]?.groundingMetadata;
+          const normalized = normalizeMarketTrendsPayload({
+            rawText: response.text ?? '',
+            groundingMetadata,
+            context: sanitizedContext,
+            provider: 'gemini',
+            model: modelUsed,
+          });
+
+          console.info(
+            `[market-trends] Gemini grounded brief via ${modelUsed} (${normalized.sources.length} sources) in ${Date.now() - startedAt}ms`
+          );
+          res.json(normalized);
+          return;
+        } catch (geminiErr) {
+          marketLastErr = geminiErr;
+          const parsedGemini = extractReadableError(geminiErr);
+          if (isTransientUpstreamError(parsedGemini.status, parsedGemini.message, parsedGemini.code)) {
+            markProviderCooldown('gemini');
+          }
+        }
+      }
+
+      if (marketLastErr) {
+        throw marketLastErr;
+      }
+
+      const unavailableErr = new Error(
+        'Live market search providers are temporarily busy or unconfigured.'
+      ) as Error & { status?: number; code?: string };
+      unavailableErr.status = 503;
+      unavailableErr.code = 'UNAVAILABLE';
+      throw unavailableErr;
+    } catch (err) {
+      const { status, message, code } = extractReadableError(err);
+      console.error(`[market-trends] Error (${status}): ${redactSecretValues(message)}`);
+
+      if (code === 'MISSING_API_KEY' || code === 'MISSING_GROQ_KEY') {
+        res.status(503).json({
+          error: 'Live market trends require a Groq or Gemini API key configured on the server.',
+          code,
+        });
+        return;
+      }
+
+      if (isAuthKeyError(status, message, code)) {
+        res.status(403).json({
+          error: 'Live market search is unavailable because the server API key was rejected.',
+          code: 'API_KEY_INVALID',
+        });
+        return;
+      }
+
+      if (status === 429 || message.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error: 'Market search rate limit reached. Please wait a moment and try again.',
+          code: 'RESOURCE_EXHAUSTED',
+        });
+        return;
+      }
+
+      res.status(status).json({ error: redactSecretValues(message), code });
     }
   });
 

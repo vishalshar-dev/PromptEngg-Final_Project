@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
-import { Radar, LineChart, Sparkles } from 'lucide-react';
+import { Globe, LineChart, Radar, Sparkles } from 'lucide-react';
 import { useAppStore } from '../../store/useStore';
 import { RadarDashboard } from '../analytics/RadarDashboard';
 import { PriceTrackerDashboard } from '../prices/PriceTrackerDashboard';
+import { MarketTrendsPanel } from './MarketTrendsPanel';
 import { PennyCopilotPanel } from './PennyCopilotPanel';
 
-export type InsightsTab = 'penny' | 'radar' | 'prices';
+export type InsightsTab = 'penny' | 'radar' | 'prices' | 'market';
 
 interface InsightsDashboardProps {
   initialTab?: InsightsTab;
@@ -55,7 +56,7 @@ export function InsightsDashboard({
               Insights
             </h1>
             <p className="text-[13.5px] text-[var(--text-secondary)] mt-1 max-w-2xl leading-relaxed">
-              Ask Penny about your spending &amp; upcoming bills, track category velocity, and monitor product unit prices.
+              Ask Penny about your spending &amp; upcoming bills, track category velocity, monitor product unit prices, and follow live retail price trends.
             </p>
           </div>
         </div>
@@ -111,6 +112,21 @@ export function InsightsDashboard({
               Price Intelligence
             </button>
           )}
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'market'}
+            onClick={() => setActiveTab('market')}
+            className={`flex items-center gap-2 pb-3 pt-1 text-[13.5px] font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'market'
+                ? 'border-[var(--accent-primary)] text-[var(--accent-ink)]'
+                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Globe className="w-4 h-4" />
+            Market Pulse
+          </button>
         </div>
       </div>
 
@@ -124,6 +140,8 @@ export function InsightsDashboard({
         />
       ) : activeTab === 'prices' && showPriceTracker ? (
         <PriceTrackerDashboard />
+      ) : activeTab === 'market' ? (
+        <MarketTrendsPanel onSwitchInsightsTab={setActiveTab} />
       ) : (
         <RadarDashboard onOpenLedger={onOpenExpenses} />
       )}

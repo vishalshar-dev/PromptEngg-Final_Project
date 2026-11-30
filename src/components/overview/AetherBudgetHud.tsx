@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
-  ChevronDown,
   CircleSlash,
   Clock,
   Gauge,
@@ -19,7 +18,6 @@ import { formatCurrency, formatCurrencyExact } from '../../utils/categoryStyles'
 import { computeLedgerState } from '../../utils/splitLedgerEngine';
 import type { AppSection } from '../ui/AppShell';
 import { ProgressBar } from '../ui/ProgressBar';
-import { ConnectedBudgetCapsule } from './ConnectedBudgetCapsule';
 import { deriveCapsuleBudgetState } from './capsule/capsuleBudgetState';
 import {
   deriveAetherHudModel,
@@ -33,15 +31,21 @@ import {
 import { useAnimatedNumber } from './capsule/useAnimatedNumber';
 import type { UpcomingCommitmentsSummary } from '../../utils/pennyEngine';
 import {
-  buildTrajectorySubtitle,
   formatCycleDayCounter,
   formatSafeDailySubtext,
   formatTrajectoryProjectionTitle,
 } from './overviewTextFormatters';
 
+export interface OverviewTopCategory {
+  category: string;
+  totalSpent: number;
+  sharePct: number;
+}
+
 interface AetherBudgetHudProps {
   onNavigate?: (section: AppSection, subTab?: string) => void;
   commitmentsSummary?: UpcomingCommitmentsSummary;
+  topCategory?: OverviewTopCategory | null;
 }
 
 function usePrefersReducedMotion(): boolean {
@@ -154,6 +158,7 @@ function StatusIcon({ stateKey }: { stateKey: AetherHudStateKey }) {
 export function AetherBudgetHud({
   onNavigate,
   commitmentsSummary,
+  topCategory,
 }: AetherBudgetHudProps = {}) {
   const transactions = useAppStore((s) => s.transactions);
   const totalBudget = useAppStore((s) => s.totalBudget);
@@ -174,7 +179,6 @@ export function AetherBudgetHud({
     totalBudget > 0 ? String(totalBudget) : ''
   );
   const [budgetError, setBudgetError] = useState<string | null>(null);
-  const [showDetails, setShowDetails] = useState(false);
 
   const budgetState = useMemo(
     () =>
@@ -251,47 +255,11 @@ export function AetherBudgetHud({
       ? '<1'
       : String(Math.round(hud.remainingPct));
 
-  const aetherStatusLine =
-    hud.stateKey === 'unconfigured'
-      ? 'No monthly budget set'
-      : hud.stateKey === 'invalid'
-        ? 'Financial data unavailable'
-        : hud.stateKey === 'loading'
-          ? 'Synchronizing balance…'
-          : effectiveStatusLabel;
-
   const hasSharedBalances =
     ledgerDashboard.totalSharedCount > 0 &&
     (ledgerDashboard.totalIOwe > 0 || ledgerDashboard.totalOwedToMe > 0);
 
-  const showProjectionStandby =
-    Boolean(intelligence.pace) &&
-    !intelligence.projection &&
-    !intelligence.categoryAttention &&
-    Boolean(intelligence.omittedReasons.projection);
-
-  const intelCount =
-    (intelligence.pace ? 1 : 0) +
-    (intelligence.projection || showProjectionStandby ? 1 : 0) +
-    (intelligence.categoryAttention ? 1 : 0);
-  const intelGridClass =
-    intelCount >= 3
-      ? 'md:grid-cols-3'
-      : intelCount === 2
-        ? 'md:grid-cols-2'
-        : 'md:grid-cols-1';
-
-  const trajectorySubtitle = useMemo(
-    () =>
-      buildTrajectorySubtitle({
-        hasPace: Boolean(intelligence.pace),
-        hasProjection: Boolean(intelligence.projection),
-        hasCategory: Boolean(intelligence.categoryAttention),
-      }),
-    [intelligence.pace, intelligence.projection, intelligence.categoryAttention]
-  );
-
-  const cycleCounterLabel = useMemo(
+  const periodCounterLabel = useMemo(
     () =>
       formatCycleDayCounter(
         budgetState.daysElapsed,
@@ -302,228 +270,225 @@ export function AetherBudgetHud({
   );
 
   const safeDailySubtext = useMemo(() => {
-    if (!intelligence.pace) return cycleCounterLabel;
+    if (!intelligence.pace) return periodCounterLabel;
     return formatSafeDailySubtext(
       intelligence.pace.remainingFutureDays,
       budgetState.daysElapsed,
       budgetState.daysTotal
     );
-  }, [intelligence.pace, cycleCounterLabel, budgetState.daysElapsed, budgetState.daysTotal]);
+  }, [intelligence.pace, periodCounterLabel, budgetState.daysElapsed, budgetState.daysTotal]);
 
-  const burnBarRatioPct = useMemo(() => {
-    if (!intelligence.pace || intelligence.pace.dailyBudgetAllowance <= 0) return 0;
-    return Math.min(
-      140,
-      Math.round(
-        (intelligence.pace.actualDailyAverage /
-          intelligence.pace.dailyBudgetAllowance) *
-          100
-      )
-    );
-  }, [intelligence.pace]);
+  const netSplitAmount = roundSplitNet(
+    ledgerDashboard.totalOwedToMe - ledgerDashboard.totalIOwe
+  );
 
   return (
-    <div className="space-y-5">
-      {/* 1. FLAGSHIP FINANCIAL HERO */}
-      <section
-        aria-label="Budget overview"
-        data-testid="aether-budget-hud"
-        data-hud-state={hud.stateKey}
-        className="hero-deck p-5 sm:p-7 flex flex-col gap-5 overflow-hidden"
-      >
-        {/* Subtle atmospheric accent glow */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-24 w-80 h-80 rounded-full opacity-50 blur-3xl"
-          style={{ background: 'var(--accent-primary-soft)' }}
-        />
+    <section
+      aria-label="Budget overview"
+      data-testid="aether-budget-hud"
+      data-hud-state={hud.stateKey}
+      className="hero-deck p-5 sm:p-7 flex flex-col gap-5 overflow-hidden"
+    >
+      {/* Subtle atmospheric accent glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 -right-24 w-80 h-80 rounded-full opacity-45 blur-3xl"
+        style={{ background: 'var(--accent-primary-soft)' }}
+      />
 
-        {/* Top Metadata & Live Health Status */}
-        <div className="relative flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px]">
-            <span className="font-semibold text-[var(--text-primary)] tracking-tight">
-              Budget Snapshot
-            </span>
-            {hud.showCycleMetadata && hud.cyclePeriodText && (
-              <>
-                <span className="text-[var(--text-muted)]" aria-hidden="true">
-                  ·
-                </span>
-                <span
-                  data-testid="overview-cycle-window"
-                  className="font-mono font-medium text-[var(--text-secondary)] tabular-nums"
-                >
-                  {hud.cyclePeriodText}
-                </span>
-              </>
-            )}
-            {hud.showCycleMetadata && hud.rolloverText && (
-              <>
-                <span className="text-[var(--text-muted)]" aria-hidden="true">
-                  ·
-                </span>
-                <span
-                  data-testid="overview-rollover-badge"
-                  className={`font-mono font-semibold tabular-nums ${
-                    budgetState.rolloverDelta > 0
-                      ? 'text-[var(--accent-success-ink)]'
-                      : 'text-[var(--accent-warning-ink)]'
-                  }`}
-                >
-                  {hud.rolloverText}
-                </span>
-              </>
-            )}
-          </div>
-
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="aether-hud-status"
-            className={`inline-flex items-center gap-1.5 text-[12.5px] font-semibold transition-colors duration-200 ${toneStyle.statusText}`}
-          >
-            <StatusIcon stateKey={effectiveStatusStateKey} />
-            <span>{effectiveStatusLabel}</span>
-          </div>
+      {/* Top Instrument Bar */}
+      <div className="relative flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-[var(--border-subtle)]">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px]">
+          <span className="font-semibold text-[var(--text-primary)] tracking-tight">
+            Balance & Limits
+          </span>
+          {hud.showCycleMetadata && hud.cyclePeriodText && (
+            <>
+              <span className="text-[var(--text-muted)]" aria-hidden="true">
+                ·
+              </span>
+              <span
+                data-testid="overview-cycle-window"
+                className="font-mono font-medium text-[var(--text-secondary)] tabular-nums"
+              >
+                {hud.cyclePeriodText}
+              </span>
+            </>
+          )}
+          {hud.showCycleMetadata && hud.rolloverText && (
+            <>
+              <span className="text-[var(--text-muted)]" aria-hidden="true">
+                ·
+              </span>
+              <span
+                data-testid="overview-rollover-badge"
+                className={`font-mono font-semibold tabular-nums ${
+                  budgetState.rolloverDelta > 0
+                    ? 'text-[var(--accent-success-ink)]'
+                    : 'text-[var(--accent-warning-ink)]'
+                }`}
+              >
+                {hud.rolloverText}
+              </span>
+            </>
+          )}
         </div>
 
-        {/* Hero Main Content: Primary Balance (Left) + Supporting Metrics & Dual Progress (Right) */}
-        <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Primary Balance & Contextual Status */}
-          <div className="lg:col-span-6 min-w-0 space-y-3">
-            {hud.stateKey === 'loading' ? (
-              <div className="space-y-3" aria-busy="true">
-                <div className="h-3.5 w-28 rounded bg-[var(--bg-subtle)]" />
-                <div className="h-12 w-52 rounded-lg bg-[var(--bg-subtle)]" />
-                <div className="h-4 w-64 rounded bg-[var(--bg-subtle)]" />
-              </div>
-            ) : hud.stateKey === 'unconfigured' || hud.stateKey === 'invalid' ? (
-              <div className="space-y-3">
-                <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
-                  {hud.stateKey === 'invalid'
-                    ? 'Budget reserve status'
-                    : 'Monthly budget setup'}
-                </p>
-                <h2 className="text-[26px] sm:text-[30px] font-bold font-display tracking-tight text-[var(--text-primary)] leading-tight text-balance">
-                  {hud.stateKey === 'invalid'
-                    ? 'Financial data unavailable'
-                    : 'No monthly budget configured'}
-                </h2>
-                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed max-w-xl">
-                  {hud.statusDescription}
-                </p>
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="aether-hud-status"
+          className={`inline-flex items-center gap-1.5 text-[12.5px] font-semibold transition-colors duration-200 ${toneStyle.statusText}`}
+        >
+          <StatusIcon stateKey={effectiveStatusStateKey} />
+          <span>{effectiveStatusLabel}</span>
+        </div>
+      </div>
 
-                {!editingBudget ? (
-                  <div className="pt-1">
+      {/* Main Deck: Primary Liquid Balance (Left) + Core Telemetry Grid & Progress (Right) */}
+      <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Primary Balance, Contextual Health & Commitments */}
+        <div className="lg:col-span-5 min-w-0 space-y-3">
+          {hud.stateKey === 'loading' ? (
+            <div className="space-y-3" aria-busy="true">
+              <div className="h-3.5 w-28 rounded bg-[var(--bg-subtle)]" />
+              <div className="h-12 w-52 rounded-lg bg-[var(--bg-subtle)]" />
+              <div className="h-4 w-64 rounded bg-[var(--bg-subtle)]" />
+            </div>
+          ) : hud.stateKey === 'unconfigured' || hud.stateKey === 'invalid' ? (
+            <div className="space-y-3">
+              <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+                {hud.stateKey === 'invalid' ? 'Budget status' : 'Monthly budget setup'}
+              </p>
+              <h2 className="text-[24px] sm:text-[28px] font-bold font-display tracking-tight text-[var(--text-primary)] leading-tight text-balance">
+                {hud.stateKey === 'invalid'
+                  ? 'Financial data unavailable'
+                  : 'No monthly budget set'}
+              </h2>
+              <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed max-w-xl">
+                {hud.statusDescription}
+              </p>
+
+              {!editingBudget ? (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={handleOpenEditBudget}
+                    data-testid="aether-setup-budget-btn"
+                    className="btn-primary px-4 py-2.5 text-[13px] min-h-[44px]"
+                  >
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {hud.stateKey === 'invalid'
+                        ? 'Restore monthly budget'
+                        : 'Set monthly budget'}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleSaveBudget} className="pt-1 max-w-sm space-y-2">
+                  <label
+                    htmlFor="aether-setup-budget-input"
+                    className="block text-[12px] font-semibold text-[var(--text-secondary)]"
+                  >
+                    Monthly budget (₹)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="aether-setup-budget-input"
+                      type="number"
+                      min="1"
+                      step="1"
+                      placeholder="e.g. 25000"
+                      aria-label="Monthly budget amount"
+                      value={budgetDraft}
+                      onChange={(e) => setBudgetDraft(e.target.value)}
+                      autoFocus
+                      className="input-field flex-1 min-w-0 min-h-[44px] px-3 py-2 text-[15px] font-mono font-semibold tabular-nums"
+                    />
+                    <button
+                      type="submit"
+                      aria-label="Save budget"
+                      className="btn-primary min-h-[44px] px-4 py-2 text-[13px]"
+                    >
+                      Save
+                    </button>
                     <button
                       type="button"
-                      onClick={handleOpenEditBudget}
-                      data-testid="aether-setup-budget-btn"
-                      className="btn-primary px-4 py-2.5 text-[13px] min-h-[44px]"
+                      aria-label="Cancel budget edit"
+                      onClick={() => {
+                        setEditingBudget(false);
+                        setBudgetError(null);
+                      }}
+                      className="btn-secondary min-h-[44px] px-3 py-2 text-[13px]"
                     >
-                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>
-                        {hud.stateKey === 'invalid'
-                          ? 'Restore monthly budget'
-                          : 'Set monthly budget'}
-                      </span>
+                      Cancel
                     </button>
                   </div>
-                ) : (
-                  <form
-                    onSubmit={handleSaveBudget}
-                    className="pt-1 max-w-sm space-y-2"
-                  >
-                    <label
-                      htmlFor="aether-setup-budget-input"
-                      className="block text-[12px] font-semibold text-[var(--text-secondary)]"
-                    >
-                      Monthly budget (₹)
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="aether-setup-budget-input"
-                        type="number"
-                        min="1"
-                        step="1"
-                        placeholder="e.g. 25000"
-                        aria-label="Monthly budget amount"
-                        value={budgetDraft}
-                        onChange={(e) => setBudgetDraft(e.target.value)}
-                        autoFocus
-                        className="input-field flex-1 min-w-0 min-h-[44px] px-3 py-2 text-[15px] font-mono font-semibold tabular-nums"
-                      />
-                      <button
-                        type="submit"
-                        aria-label="Save budget"
-                        className="btn-primary min-h-[44px] px-4 py-2 text-[13px]"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Cancel budget edit"
-                        onClick={() => {
-                          setEditingBudget(false);
-                          setBudgetError(null);
-                        }}
-                        className="btn-secondary min-h-[44px] px-3 py-2 text-[13px]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                    {budgetError && (
-                      <p className="text-[12px] font-medium text-[var(--accent-danger-ink)]">
-                        {budgetError}
-                      </p>
-                    )}
-                  </form>
-                )}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
-                  {hud.primaryLabel}
+                  {budgetError && (
+                    <p className="text-[12px] font-medium text-[var(--accent-danger-ink)]">
+                      {budgetError}
+                    </p>
+                  )}
+                </form>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+                {hud.primaryLabel}
+              </p>
+
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <p
+                  data-testid="overview-remaining-balance"
+                  aria-label={`${hud.primaryLabel}: ₹${formatCurrencyExact(hud.primaryAmount)}`}
+                  className={`text-[36px] sm:text-[44px] xl:text-[48px] font-bold font-mono tabular-nums tracking-tight leading-none break-words transition-colors duration-200 ${
+                    hud.stateKey === 'overspent' || hud.stateKey === 'depleted'
+                      ? 'text-[var(--accent-danger-ink)]'
+                      : toneStyle.balanceText
+                  }`}
+                >
+                  ₹{formatAnimatedCurrency(animatedPrimary, hud.primaryAmount)}
                 </p>
+                <span className="text-[13.5px] font-mono font-semibold tabular-nums text-[var(--text-secondary)]">
+                  {remainingPctDisplay}% left
+                </span>
+              </div>
 
-                <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
-                  <p
-                    data-testid="overview-remaining-balance"
-                    aria-label={`${hud.primaryLabel}: ₹${formatCurrencyExact(hud.primaryAmount)}`}
-                    className={`text-[38px] sm:text-[46px] xl:text-[50px] font-bold font-mono tabular-nums tracking-tight leading-none break-words transition-colors duration-200 ${
-                      hud.stateKey === 'overspent' || hud.stateKey === 'depleted'
-                        ? 'text-[var(--accent-danger-ink)]'
-                        : toneStyle.balanceText
-                    }`}
-                  >
-                    ₹{formatAnimatedCurrency(animatedPrimary, hud.primaryAmount)}
-                  </p>
-                  <span className="text-[14px] font-mono font-semibold tabular-nums text-[var(--text-secondary)]">
-                    {remainingPctDisplay}% remaining
-                  </span>
-                </div>
+              {intelligence.isAvailable && intelligence.contextualStatus && (
+                <p
+                  data-testid="aether-contextual-status"
+                  className={`text-[13px] leading-snug max-w-md transition-colors duration-200 ${
+                    intelligence.contextualTone === 'danger'
+                      ? 'text-[var(--accent-danger-ink)] font-medium'
+                      : intelligence.contextualTone === 'warning'
+                        ? 'text-[var(--accent-warning-ink)] font-medium'
+                        : 'text-[var(--text-tertiary)]'
+                  }`}
+                >
+                  {intelligence.contextualStatus}
+                </p>
+              )}
 
-                {intelligence.isAvailable && intelligence.contextualStatus && (
-                  <p
-                    data-testid="aether-contextual-status"
-                    className={`text-[13.5px] leading-snug max-w-lg transition-colors duration-200 ${
-                      intelligence.contextualTone === 'danger'
-                        ? 'text-[var(--accent-danger-ink)] font-medium'
-                        : intelligence.contextualTone === 'warning'
-                          ? 'text-[var(--accent-warning-ink)] font-medium'
-                          : 'text-[var(--text-tertiary)]'
-                    }`}
-                  >
-                    {intelligence.contextualStatus}
-                  </p>
-                )}
+              {(commitmentsSummary?.committedUpcoming30d || hasSharedBalances) && (
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  {commitmentsSummary && commitmentsSummary.committedUpcoming30d > 0 && (
+                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)]/75 border border-[var(--border-subtle)] text-[12px]">
+                      <span className="font-medium text-[var(--text-secondary)]">
+                        Safe after bills
+                      </span>
+                      <span className="font-mono font-bold tabular-nums text-[var(--text-primary)]">
+                        ₹{formatCurrencyExact(commitmentsSummary.trueSafeToSpend)}
+                      </span>
+                    </div>
+                  )}
 
-                {hasSharedBalances && (
-                  <div className="pt-1.5">
+                  {hasSharedBalances && (
                     <button
                       type="button"
                       onClick={() => onNavigate?.('expenses', 'splits')}
-                      className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)]/75 hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[12px] transition-colors"
+                      className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)]/75 hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[12px] transition-colors"
                     >
                       <Users className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" />
                       <span className="font-medium text-[var(--text-secondary)]">
@@ -548,523 +513,387 @@ export function AetherBudgetHud({
                         <ArrowRight className="w-3 h-3 text-[var(--accent-ink)] shrink-0" />
                       )}
                     </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Right: Supporting Pillars & Dual Consumption vs. Elapsed Progress Bars */}
+        <div className="lg:col-span-7 min-w-0 space-y-4 lg:pl-6 lg:border-l lg:border-[var(--border-subtle)]">
+          {hud.stateKey === 'loading' ? (
+            <div className="grid grid-cols-3 gap-4">
+              <div className="h-14 rounded bg-[var(--bg-subtle)]" />
+              <div className="h-14 rounded bg-[var(--bg-subtle)]" />
+              <div className="h-14 rounded bg-[var(--bg-subtle)]" />
+            </div>
+          ) : hud.showFinancialNumbers ? (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-3.5">
+                <div className="min-w-0">
+                  <div className="h-5 flex items-center">
+                    <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      Spent this month
+                    </span>
                   </div>
-                )}
-              </div>
-            )}
-          </div>
+                  <p
+                    data-testid="overview-total-spent"
+                    className="text-[19px] sm:text-[21px] font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1 whitespace-nowrap"
+                  >
+                    ₹{formatAnimatedCurrency(animatedSpent, hud.activeSpent)}
+                  </p>
+                  <p className="text-[12px] font-mono text-[var(--text-secondary)] tabular-nums mt-0.5">
+                    <span data-testid="overview-utilization">{hud.consumedPct}%</span> used
+                  </p>
+                </div>
 
-          {/* Right: Supporting Pillars & Strictly Separated Consumption vs. Cycle Elapsed Bars */}
-          <div className="lg:col-span-6 min-w-0 space-y-4 lg:pl-6 lg:border-l lg:border-[var(--border-subtle)]">
-            {hud.stateKey === 'loading' ? (
-              <div className="grid grid-cols-3 gap-4">
-                <div className="h-14 rounded bg-[var(--bg-subtle)]" />
-                <div className="h-14 rounded bg-[var(--bg-subtle)]" />
-                <div className="h-14 rounded bg-[var(--bg-subtle)]" />
-              </div>
-            ) : hud.showFinancialNumbers ? (
-              <>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-3.5">
-                  <div className="min-w-0">
-                    <div className="h-5 flex items-center">
-                      <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-                        Spent this cycle
-                      </span>
-                    </div>
-                    <p
-                      data-testid="overview-total-spent"
-                      className="text-[19px] sm:text-[21px] font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1 whitespace-nowrap"
-                    >
-                      ₹{formatAnimatedCurrency(animatedSpent, hud.activeSpent)}
-                    </p>
-                    <p className="text-[12px] font-mono text-[var(--text-secondary)] tabular-nums mt-0.5">
-                      <span data-testid="overview-utilization">{hud.consumedPct}%</span> used
-                    </p>
-                  </div>
-
-                  <div className="min-w-0 sm:pl-4 sm:border-l sm:border-[var(--border-subtle)]">
-                    <div className="h-5 flex items-center gap-1.5">
-                      <span className="text-[12px] font-medium text-[var(--text-secondary)] whitespace-nowrap">
-                        Cycle budget
-                      </span>
-                      {!editingBudget && (
-                        <button
-                          type="button"
-                          onClick={handleOpenEditBudget}
-                          aria-label="Edit total budget"
-                          className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--text-secondary)] hover:text-[var(--accent-ink)] hover:bg-[var(--accent-primary-soft)] transition-colors shrink-0"
-                        >
-                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-
-                    {!editingBudget ? (
-                      <>
-                        <p
-                          data-testid="overview-total-budget"
-                          className="text-[19px] sm:text-[21px] font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1 whitespace-nowrap"
-                        >
-                          ₹{formatCurrency(hud.effectiveBudget)}
-                        </p>
-                        <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
-                          {budgetState.activeTransactionCount} expense
-                          {budgetState.activeTransactionCount === 1 ? '' : 's'}
-                        </p>
-                      </>
-                    ) : (
-                      <form onSubmit={handleSaveBudget} className="mt-1 space-y-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            min="1"
-                            step="1"
-                            aria-label="Monthly budget amount"
-                            value={budgetDraft}
-                            onChange={(e) => setBudgetDraft(e.target.value)}
-                            autoFocus
-                            className="input-field w-24 sm:w-28 min-h-[36px] px-2.5 py-1 text-[14px] font-mono font-semibold tabular-nums"
-                          />
-                          <button
-                            type="submit"
-                            aria-label="Save budget"
-                            className="w-8 h-8 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-white flex items-center justify-center shrink-0 transition-colors"
-                          >
-                            <Check className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Cancel budget edit"
-                            onClick={() => {
-                              setEditingBudget(false);
-                              setBudgetError(null);
-                            }}
-                            className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-colors"
-                          >
-                            <X className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                        </div>
-                        {budgetError && (
-                          <p className="text-[12px] font-medium text-[var(--accent-danger-ink)]">
-                            {budgetError}
-                          </p>
-                        )}
-                      </form>
+                <div className="min-w-0 sm:pl-4 sm:border-l sm:border-[var(--border-subtle)]">
+                  <div className="h-5 flex items-center gap-1.5">
+                    <span className="text-[12px] font-medium text-[var(--text-secondary)] whitespace-nowrap">
+                      Monthly budget
+                    </span>
+                    {!editingBudget && (
+                      <button
+                        type="button"
+                        onClick={handleOpenEditBudget}
+                        aria-label="Edit total budget"
+                        className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--text-secondary)] hover:text-[var(--accent-ink)] hover:bg-[var(--accent-primary-soft)] transition-colors shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
                     )}
                   </div>
 
-                  <div className="col-span-2 sm:col-span-1 min-w-0 sm:pl-4 sm:border-l sm:border-[var(--border-subtle)]">
-                    <div className="h-5 flex items-center">
-                      <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-                        Safe daily room
-                      </span>
-                    </div>
-                    <p className="text-[19px] sm:text-[21px] font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1 whitespace-nowrap">
-                      {intelligence.pace
-                        ? `₹${formatCurrency(intelligence.pace.safeDailyRemaining)}/d`
-                        : `${hud.cycleElapsedPct}% elapsed`}
-                    </p>
-                    <p className="text-[11.5px] font-mono text-[var(--text-secondary)] tabular-nums mt-0.5 whitespace-nowrap truncate">
-                      {safeDailySubtext}
-                    </p>
-                  </div>
+                  {!editingBudget ? (
+                    <>
+                      <p
+                        data-testid="overview-total-budget"
+                        className="text-[19px] sm:text-[21px] font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1 whitespace-nowrap"
+                      >
+                        ₹{formatCurrency(hud.effectiveBudget)}
+                      </p>
+                      <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
+                        {budgetState.activeTransactionCount} expense
+                        {budgetState.activeTransactionCount === 1 ? '' : 's'}
+                      </p>
+                    </>
+                  ) : (
+                    <form onSubmit={handleSaveBudget} className="mt-1 space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          aria-label="Monthly budget amount"
+                          value={budgetDraft}
+                          onChange={(e) => setBudgetDraft(e.target.value)}
+                          autoFocus
+                          className="input-field w-24 sm:w-28 min-h-[36px] px-2.5 py-1 text-[14px] font-mono font-semibold tabular-nums"
+                        />
+                        <button
+                          type="submit"
+                          aria-label="Save budget"
+                          className="w-8 h-8 rounded-lg bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-white flex items-center justify-center shrink-0 transition-colors"
+                        >
+                          <Check className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Cancel budget edit"
+                          onClick={() => {
+                            setEditingBudget(false);
+                            setBudgetError(null);
+                          }}
+                          className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-colors"
+                        >
+                          <X className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                      {budgetError && (
+                        <p className="text-[12px] font-medium text-[var(--accent-danger-ink)]">
+                          {budgetError}
+                        </p>
+                      )}
+                    </form>
+                  )}
                 </div>
 
-                {/* Two Distinct Progress Bars: Budget Consumption vs. Cycle Time Elapsed */}
-                <div
-                  className="pt-3.5 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 gap-4"
-                  data-testid="overview-budget-progress"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[12px]">
-                      <span className="font-medium text-[var(--text-secondary)]">
-                        Budget consumption
-                      </span>
-                      <span className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
-                        {hud.consumedPct}%
-                      </span>
-                    </div>
-                    <ProgressBar
-                      value={hud.cycleBarPct}
-                      tone={toneStyle.progressTone}
-                      size="md"
-                      label={`Budget consumption: ${hud.consumedPct}% of cycle budget spent`}
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[12px]">
-                      <span className="font-medium text-[var(--text-secondary)] whitespace-nowrap">
-                        Cycle elapsed
-                      </span>
-                      <span className="font-mono font-semibold tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
-                        {cycleCounterLabel} · {hud.cycleElapsedPct}%
-                      </span>
-                    </div>
-                    <ProgressBar
-                      value={hud.cycleElapsedPct}
-                      tone="brand"
-                      size="md"
-                      label={`Cycle elapsed: ${hud.cycleElapsedPct}% (${cycleCounterLabel})`}
-                    />
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                {hud.stateKey === 'unconfigured'
-                  ? 'Spending tracking, consumption pacing, and cycle projections activate once your monthly budget is configured.'
-                  : 'Existing expenses remain preserved in your Expenses ledger.'}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Overspend Alert Footer */}
-        {hud.stateKey === 'overspent' && (
-          <div
-            role="alert"
-            data-testid="aether-overspend-alert"
-            className="relative rounded-xl px-4 py-2.5 bg-[var(--accent-danger-soft)] border border-[var(--accent-danger-border)] flex flex-wrap items-center justify-between gap-2 transition-colors duration-200"
-          >
-            <div className="flex items-center gap-2 text-[var(--accent-danger-ink)] font-semibold text-[13px]">
-              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>
-                Over budget by{' '}
-                <span className="font-mono tabular-nums">
-                  ₹{formatAnimatedCurrency(animatedOverspend, hud.overspendAmount)}
-                </span>
-              </span>
-            </div>
-            <span className="text-[12.5px] font-mono font-semibold tabular-nums text-[var(--accent-danger-ink)]">
-              Net balance -₹{formatCurrencyExact(hud.overspendAmount)}
-            </span>
-          </div>
-        )}
-      </section>
-
-      {/* 2. DEDICATED AETHER RESERVE EXPERIENCE */}
-      <section
-        aria-label="AETHER interactive reserve"
-        data-testid="aether-dedicated-showcase"
-        className="aether-stage-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch"
-      >
-        {/* Spacious Optical Chamber */}
-        <div className="lg:col-span-7 xl:col-span-8 p-3 sm:p-4 bg-[var(--bg-well)]/35 flex items-center">
-          <ConnectedBudgetCapsule
-            embedded
-            showStageHeader={false}
-            budgetState={budgetState}
-            className="w-full h-[250px] sm:h-[300px] lg:h-[330px]"
-          />
-        </div>
-
-        {/* Clean Minimal Studio Console */}
-        <div className="lg:col-span-5 xl:col-span-4 border-t lg:border-t-0 lg:border-l border-[var(--border-subtle)] p-5 sm:p-6 flex flex-col justify-between gap-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-[17px] font-bold font-display tracking-tight text-[var(--text-primary)]">
-                AETHER
-              </h2>
-              <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                Interactive 3D cycle reserve
-              </p>
-            </div>
-            <span
-              className={`inline-flex items-center gap-1.5 text-[12px] font-semibold whitespace-nowrap shrink-0 ${toneStyle.statusText}`}
-            >
-              <StatusIcon stateKey={effectiveStatusStateKey} />
-              <span>{aetherStatusLine}</span>
-            </span>
-          </div>
-
-          <div className="space-y-3 py-3 border-y border-[var(--border-subtle)]">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="flex items-baseline gap-2">
-                <span
-                  className={`text-[32px] sm:text-[36px] font-bold font-mono tabular-nums leading-none tracking-tight ${
-                    hud.stateKey === 'unconfigured' || hud.stateKey === 'invalid'
-                      ? 'text-[var(--text-secondary)]'
-                      : toneStyle.balanceText
-                  }`}
-                >
-                  {hud.stateKey === 'unconfigured' || hud.stateKey === 'invalid'
-                    ? 'Standby'
-                    : hud.stateKey === 'loading'
-                      ? 'Syncing'
-                      : `${remainingPctDisplay}%`}
-                </span>
-                {hud.showFinancialNumbers && (
-                  <span className="text-[12.5px] font-medium text-[var(--text-secondary)]">
-                    reserve left
-                  </span>
-                )}
-              </div>
-              {hud.showFinancialNumbers && (
-                <span className="text-[12px] font-mono tabular-nums text-[var(--text-secondary)]">
-                  Target ₹{formatCurrency(hud.effectiveBudget)}
-                </span>
-              )}
-            </div>
-
-            {hud.showFinancialNumbers ? (
-              <dl className="divide-y divide-[var(--border-subtle)] text-[12.5px]">
-                {commitmentsSummary && commitmentsSummary.committedUpcoming30d > 0 ? (
-                  <div className="py-2 flex items-center justify-between gap-3">
-                    <dt className="text-[var(--text-secondary)]">
-                      Safe after bills & splits
-                    </dt>
-                    <dd className="font-mono font-bold tabular-nums text-[var(--text-primary)]">
-                      ₹{formatCurrencyExact(commitmentsSummary.trueSafeToSpend)}
-                    </dd>
-                  </div>
-                ) : (
-                  <div className="py-2 flex items-center justify-between gap-3">
-                    <dt className="text-[var(--text-secondary)]">Liquid reserve</dt>
-                    <dd className="font-mono font-bold tabular-nums text-[var(--text-primary)]">
-                      ₹{formatCurrencyExact(hud.primaryAmount)}
-                    </dd>
-                  </div>
-                )}
-
-                {intelligence.pace && (
-                  <div className="py-2 flex items-center justify-between gap-3">
-                    <dt className="text-[var(--text-secondary)]">Daily burn vs. plan</dt>
-                    <dd className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
-                      ₹{formatCurrency(intelligence.pace.actualDailyAverage)}/d{' '}
-                      <span className="text-[var(--text-muted)] font-normal">
-                        / ₹{formatCurrency(intelligence.pace.dailyBudgetAllowance)}/d
-                      </span>
-                    </dd>
-                  </div>
-                )}
-
-                {hud.cyclePeriodText && (
-                  <div className="pt-2 flex items-center justify-between gap-3">
-                    <dt className="text-[var(--text-secondary)]">Active cycle</dt>
-                    <dd className="font-mono font-medium tabular-nums text-[var(--text-secondary)]">
-                      {hud.cyclePeriodText}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-            ) : (
-              <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-                {hud.statusDescription}
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-muted)]">
-            <span className="truncate">Drag or arrow keys to orbit</span>
-            <span className="font-mono shrink-0">R / double-click reset</span>
-          </div>
-        </div>
-      </section>
-
-      {/* 3. BUDGET TRAJECTORY (Pacing, Daily Burn Comparison, Cycle-End Projection, Category Watch) */}
-      {hud.showFinancialNumbers && intelligence.isAvailable && intelligence.hasAnyDetails && (
-        <section
-          aria-label="Budget trajectory"
-          data-testid="aether-intelligence-panel"
-          className="surface-card p-5 sm:p-6 space-y-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-[16px] font-semibold font-display tracking-tight text-[var(--text-primary)]">
-                Budget Trajectory
-              </h2>
-              <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
-                {trajectorySubtitle}
-              </p>
-            </div>
-            <button
-              type="button"
-              data-testid="aether-intelligence-toggle"
-              aria-expanded={showDetails}
-              aria-controls="aether-intelligence-details"
-              onClick={() => setShowDetails((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-xl text-[12px] font-semibold text-[var(--accent-ink)] bg-[var(--accent-primary-soft)] hover:bg-[var(--accent-primary-soft-hover)] border border-[var(--accent-border)] transition-colors whitespace-nowrap shrink-0"
-            >
-              <span>{showDetails ? 'Hide details' : 'How it’s calculated'}</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                  showDetails ? 'rotate-180' : ''
-                }`}
-                aria-hidden="true"
-              />
-            </button>
-          </div>
-
-          <dl
-            className={`border-t border-[var(--border-subtle)] pt-3.5 grid grid-cols-1 ${intelGridClass} divide-y md:divide-y-0 md:divide-x divide-[var(--border-subtle)]`}
-          >
-            {intelligence.pace && (
-              <div
-                data-testid="aether-insight-pace"
-                className="py-2.5 md:py-0.5 md:pr-5 first:pt-0.5 space-y-2"
-              >
-                <div>
-                  <dt className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Spending pace
-                  </dt>
-                  <dd
-                    className={`font-mono text-[15px] font-bold tabular-nums mt-0.5 ${
-                      INTEL_TONE_INK[intelligence.pace.tone]
-                    }`}
-                  >
-                    {intelligence.pace.metricText}
-                  </dd>
-                  <dd className="text-[12.5px] text-[var(--text-primary)] font-medium mt-0.5">
-                    {intelligence.pace.summary}
-                    <span className="text-[var(--text-secondary)] font-normal">
-                      {' '}
-                      ({hud.consumedPct}% used vs {hud.cycleElapsedPct}% elapsed)
+                <div className="col-span-2 sm:col-span-1 min-w-0 sm:pl-4 sm:border-l sm:border-[var(--border-subtle)]">
+                  <div className="h-5 flex items-center">
+                    <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      Daily safe limit
                     </span>
-                  </dd>
+                  </div>
+                  <p className="text-[19px] sm:text-[21px] font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1 whitespace-nowrap">
+                    {intelligence.pace
+                      ? `₹${formatCurrency(intelligence.pace.safeDailyRemaining)}/d`
+                      : `${hud.cycleElapsedPct}% elapsed`}
+                  </p>
+                  <p className="text-[11.5px] font-mono text-[var(--text-secondary)] tabular-nums mt-0.5 whitespace-nowrap truncate">
+                    {safeDailySubtext}
+                  </p>
+                </div>
+              </div>
+
+              {/* Dual Progress Gauges */}
+              <div
+                className="pt-3.5 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-2 gap-4"
+                data-testid="overview-budget-progress"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
+                    <span className="font-medium text-[var(--text-secondary)]">
+                      Budget used
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                      {hud.consumedPct}%
+                    </span>
+                  </div>
+                  <ProgressBar
+                    value={hud.cycleBarPct}
+                    tone={toneStyle.progressTone}
+                    size="md"
+                    label={`Budget used: ${hud.consumedPct}% of monthly budget spent`}
+                  />
                 </div>
 
-                {intelligence.pace.dailyBudgetAllowance > 0 && (
-                  <div className="space-y-1 pt-1 max-w-md">
-                    <div className="flex items-center justify-between text-[11.5px] font-mono tabular-nums text-[var(--text-secondary)]">
-                      <span>Actual ₹{formatCurrency(intelligence.pace.actualDailyAverage)}/d</span>
-                      <span>Plan ₹{formatCurrency(intelligence.pace.dailyBudgetAllowance)}/d</span>
-                    </div>
-                    <ProgressBar
-                      value={Math.min(100, burnBarRatioPct)}
-                      tone={
-                        intelligence.pace.tone === 'danger'
-                          ? 'danger'
-                          : intelligence.pace.tone === 'warning'
-                            ? 'warning'
-                            : 'success'
-                      }
-                      size="sm"
-                      label="Daily burn rate compared to daily budget allowance"
-                    />
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[12px]">
+                    <span className="font-medium text-[var(--text-secondary)] whitespace-nowrap">
+                      Month progress
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
+                      {periodCounterLabel} · {hud.cycleElapsedPct}%
+                    </span>
                   </div>
-                )}
+                  <ProgressBar
+                    value={hud.cycleElapsedPct}
+                    tone="brand"
+                    size="md"
+                    label={`Month progress: ${hud.cycleElapsedPct}% (${periodCounterLabel})`}
+                  />
+                </div>
               </div>
-            )}
+            </>
+          ) : (
+            <div className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+              {hud.stateKey === 'unconfigured'
+                ? 'Live balance, daily spending limits, category caps, and month-end estimates unlock once your monthly budget is configured.'
+                : 'Existing expenses remain preserved in your Expenses ledger.'}
+            </div>
+          )}
+        </div>
+      </div>
 
+      {/* Unified Precision Telemetry Strip (Replaces verbose trajectory/calculation panel) */}
+      {hud.showFinancialNumbers && intelligence.isAvailable && (
+        <dl
+          data-testid="overview-telemetry-strip"
+          className="relative pt-4 border-t border-[var(--border-subtle)] grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-3.5 lg:gap-y-0 lg:divide-x lg:divide-[var(--border-subtle)]"
+        >
+          {/* 1. Daily Spend Rate */}
+          <div className="min-w-0 lg:pr-4">
+            <dt className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+              Daily spend rate
+            </dt>
+            <dd className="mt-0.5 flex items-baseline gap-2 flex-wrap">
+              <span className="font-mono text-[15px] font-bold tabular-nums text-[var(--text-primary)]">
+                ₹{formatCurrency(intelligence.pace?.actualDailyAverage ?? 0)}/d
+              </span>
+              {intelligence.pace && (() => {
+                const pace = intelligence.pace;
+                let badgeText = pace.metricText;
+                let badgeTone = pace.tone;
+                if (pace.status === 'final_day' && pace.dailyBudgetAllowance > 0) {
+                  const diffPct = Math.round(
+                    ((pace.actualDailyAverage - pace.dailyBudgetAllowance) /
+                      pace.dailyBudgetAllowance) *
+                      100
+                  );
+                  if (diffPct <= -10) {
+                    badgeText = `${Math.abs(diffPct)}% under`;
+                    badgeTone = 'success';
+                  } else if (diffPct >= 10) {
+                    badgeText = `${diffPct}% over`;
+                    badgeTone = diffPct >= 25 ? 'danger' : 'warning';
+                  } else {
+                    badgeText = 'On track';
+                    badgeTone = 'neutral';
+                  }
+                }
+                return (
+                  <span
+                    className={`text-[11.5px] font-mono font-semibold tabular-nums ${INTEL_TONE_INK[badgeTone]}`}
+                  >
+                    {badgeText}
+                  </span>
+                );
+              })()}
+            </dd>
+            <dd className="text-[11.5px] text-[var(--text-muted)] font-mono tabular-nums mt-0.5 truncate">
+              Limit ₹{formatCurrency(intelligence.pace?.dailyBudgetAllowance ?? 0)}/d
+            </dd>
+          </div>
+
+          {/* 2. Month-End Estimate OR Upcoming Bills */}
+          <div className="min-w-0 lg:px-4">
             {intelligence.projection ? (
-              <div
-                data-testid="aether-insight-projection"
-                className="py-2.5 md:py-0.5 md:px-5 space-y-1"
-              >
-                <dt className="text-[12px] font-medium text-[var(--text-secondary)]">
+              <>
+                <dt className="text-[11.5px] font-medium text-[var(--text-secondary)]">
                   {formatTrajectoryProjectionTitle(intelligence.projection.outcome)}
                 </dt>
                 <dd
-                  className={`font-mono text-[15px] font-bold tabular-nums mt-0.5 ${
+                  className={`mt-0.5 font-mono text-[15px] font-bold tabular-nums ${
                     INTEL_TONE_INK[intelligence.projection.tone]
                   }`}
                 >
                   {intelligence.projection.valueText}
                 </dd>
-                <dd className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-                  At ₹{formatCurrency(intelligence.projection.dailyAverage)}/day across{' '}
-                  {intelligence.projection.remainingFutureDays} remaining day
-                  {intelligence.projection.remainingFutureDays === 1 ? '' : 's'}.
+                <dd className="text-[11.5px] text-[var(--text-muted)] font-mono tabular-nums mt-0.5 truncate">
+                  At ₹{formatCurrency(intelligence.projection.dailyAverage)}/d avg
                 </dd>
-              </div>
+              </>
             ) : (
-              showProjectionStandby && (
-                <div className="py-2.5 md:py-0.5 md:pl-5 space-y-1">
-                  <dt className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Cycle-end projection
-                  </dt>
-                  <dd className="font-mono text-[14px] font-semibold text-[var(--text-secondary)] mt-0.5">
-                    Pending spending history
-                  </dd>
-                  <dd className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-                    {intelligence.omittedReasons.projection}
-                  </dd>
-                </div>
-              )
+              <>
+                <dt className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                  Upcoming bills (30d)
+                </dt>
+                <dd className="mt-0.5 font-mono text-[15px] font-bold tabular-nums text-[var(--text-primary)]">
+                  ₹{formatCurrencyExact(commitmentsSummary?.committedUpcoming30d ?? 0)}
+                </dd>
+                <dd className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate">
+                  {commitmentsSummary && commitmentsSummary.committedUpcoming30d > 0
+                    ? `${commitmentsSummary.commitments.length} scheduled item${commitmentsSummary.commitments.length === 1 ? '' : 's'}`
+                    : 'No upcoming dues'}
+                </dd>
+              </>
             )}
+          </div>
 
-            {intelligence.categoryAttention && (
-              <div
-                data-testid="aether-insight-category"
-                className="py-2.5 md:py-0.5 md:pl-5 last:pb-0.5 space-y-1.5"
-              >
-                <div>
-                  <dt className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Category watch
-                  </dt>
-                  <dd
-                    className={`font-mono text-[15px] font-bold tabular-nums mt-0.5 ${
+          {/* 3. Splits Position */}
+          <div className="min-w-0 lg:px-4">
+            <dt className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+              Splits position
+            </dt>
+            <dd className="mt-0.5">
+              {onNavigate ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('expenses', 'splits')}
+                  className={`font-mono text-[15px] font-bold tabular-nums hover:underline text-left ${
+                    netSplitAmount > 0
+                      ? 'text-[var(--accent-success-ink)]'
+                      : netSplitAmount < 0
+                        ? 'text-[var(--accent-warning-ink)]'
+                        : 'text-[var(--text-primary)]'
+                  }`}
+                >
+                  {netSplitAmount > 0
+                    ? `+₹${formatCurrencyExact(netSplitAmount)}`
+                    : netSplitAmount < 0
+                      ? `-₹${formatCurrencyExact(Math.abs(netSplitAmount))}`
+                      : '₹0'}
+                </button>
+              ) : (
+                <span className="font-mono text-[15px] font-bold tabular-nums text-[var(--text-primary)]">
+                  {netSplitAmount > 0
+                    ? `+₹${formatCurrencyExact(netSplitAmount)}`
+                    : netSplitAmount < 0
+                      ? `-₹${formatCurrencyExact(Math.abs(netSplitAmount))}`
+                      : '₹0'}
+                </span>
+              )}
+            </dd>
+            <dd className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate">
+              {ledgerDashboard.unsettledCount > 0
+                ? `${ledgerDashboard.unsettledCount} active split${ledgerDashboard.unsettledCount === 1 ? '' : 's'}`
+                : 'All splits settled'}
+            </dd>
+          </div>
+
+          {/* 4. Category Watch / Top Category */}
+          <div className="min-w-0 lg:pl-4">
+            {intelligence.categoryAttention ? (
+              <>
+                <dt className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                  Category watch
+                </dt>
+                <dd className="mt-0.5 flex items-baseline gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate?.('insights', 'radar')}
+                    className={`font-mono text-[15px] font-bold tabular-nums hover:underline text-left ${
                       INTEL_TONE_INK[intelligence.categoryAttention.tone]
                     }`}
                   >
                     {intelligence.categoryAttention.metricText}
-                  </dd>
-                  <dd className="text-[12.5px] text-[var(--text-primary)] font-medium mt-0.5">
-                    {intelligence.categoryAttention.summary}
-                  </dd>
-                </div>
-                {onNavigate && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('insights', 'radar')}
-                    className="inline-flex items-center gap-1 text-[12px] font-semibold text-[var(--accent-ink)] hover:underline"
-                  >
-                    <span>Review category</span>
-                    <ArrowRight className="w-3 h-3" />
                   </button>
-                )}
-              </div>
-            )}
-          </dl>
-
-          {showDetails && (
-            <div
-              id="aether-intelligence-details"
-              data-testid="aether-intelligence-details"
-              className="aether-disclosure-panel rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-4 py-3 space-y-2 text-[12.5px] leading-relaxed text-[var(--text-tertiary)]"
-            >
-              {intelligence.pace && (
-                <p>
-                  <span className="font-semibold text-[var(--text-primary)]">Pace: </span>
-                  {intelligence.pace.explanation}
-                </p>
-              )}
-              {intelligence.projection ? (
-                <p>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    Cycle-end estimate:{' '}
-                  </span>
-                  {intelligence.projection.assumption}
-                </p>
-              ) : (
-                intelligence.omittedReasons.projection &&
-                budgetState.status === 'active' && (
-                  <p>
-                    <span className="font-semibold text-[var(--text-primary)]">
-                      Cycle-end estimate:{' '}
+                </dd>
+                <dd className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate">
+                  {intelligence.categoryAttention.category}
+                </dd>
+              </>
+            ) : (
+              <>
+                <dt className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                  Top spend category
+                </dt>
+                <dd className="mt-0.5">
+                  {topCategory ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate?.('insights', 'radar')}
+                      className="font-mono text-[15px] font-bold tabular-nums text-[var(--text-primary)] hover:text-[var(--accent-ink)] transition-colors text-left"
+                    >
+                      ₹{formatCurrency(topCategory.totalSpent)}
+                    </button>
+                  ) : (
+                    <span className="font-mono text-[15px] font-bold tabular-nums text-[var(--text-secondary)]">
+                      —
                     </span>
-                    {intelligence.omittedReasons.projection}
-                  </p>
-                )
-              )}
-              {intelligence.categoryAttention && (
-                <p>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    {intelligence.categoryAttention.category}:{' '}
-                  </span>
-                  {intelligence.categoryAttention.explanation}
-                </p>
-              )}
-            </div>
-          )}
-        </section>
+                  )}
+                </dd>
+                <dd className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate">
+                  {topCategory
+                    ? `${topCategory.category} · ${Math.round(topCategory.sharePct)}%`
+                    : 'No spend logged'}
+                </dd>
+              </>
+            )}
+          </div>
+        </dl>
       )}
 
-      {/* Screen-reader summary of integrated budget state */}
+      {/* Overspend Alert Footer */}
+      {hud.stateKey === 'overspent' && (
+        <div
+          role="alert"
+          data-testid="aether-overspend-alert"
+          className="relative rounded-xl px-4 py-2.5 bg-[var(--accent-danger-soft)] border border-[var(--accent-danger-border)] flex flex-wrap items-center justify-between gap-2 transition-colors duration-200"
+        >
+          <div className="flex items-center gap-2 text-[var(--accent-danger-ink)] font-semibold text-[13px]">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              Over budget by{' '}
+              <span className="font-mono tabular-nums">
+                ₹{formatAnimatedCurrency(animatedOverspend, hud.overspendAmount)}
+              </span>
+            </span>
+          </div>
+          <span className="text-[12.5px] font-mono font-semibold tabular-nums text-[var(--accent-danger-ink)]">
+            Net balance -₹{formatCurrencyExact(hud.overspendAmount)}
+          </span>
+        </div>
+      )}
+
       <span className="sr-only">{hud.ariaAnnouncement}</span>
-    </div>
+    </section>
   );
+}
+
+function roundSplitNet(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 export default AetherBudgetHud;

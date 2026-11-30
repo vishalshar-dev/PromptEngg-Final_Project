@@ -169,15 +169,15 @@ function deriveContextualStatus(
     return {
       message:
         pace && pace.remainingFutureDays > 0
-          ? `Your cycle reserve is fully used with ${pace.remainingFutureDays} day${pace.remainingFutureDays === 1 ? '' : 's'} remaining.`
-          : 'Your planned cycle budget is completely used.',
+          ? `Your monthly budget is fully used with ${pace.remainingFutureDays} day${pace.remainingFutureDays === 1 ? '' : 's'} remaining.`
+          : 'Your planned monthly budget is completely used.',
       tone: 'danger',
     };
   }
 
   if (budgetState.activeSpent === 0 || budgetState.activeTransactionCount === 0) {
     return {
-      message: 'No spending recorded yet this cycle — your full reserve is untouched.',
+      message: 'No spending recorded yet this month — your full budget is untouched.',
       tone: 'success',
     };
   }
@@ -195,7 +195,7 @@ function deriveContextualStatus(
       message:
         daysLeft > 0
           ? `Your available balance is getting low (${remainingPctRounded}% left for ${daysLeft} remaining day${daysLeft === 1 ? '' : 's'}).`
-          : `Your available balance is getting low on the final day of the cycle.`,
+          : `Your available balance is getting low on the final day of the period.`,
       tone: 'danger',
     };
   }
@@ -203,45 +203,45 @@ function deriveContextualStatus(
   if (budgetState.healthState === 'caution') {
     if (pace?.status === 'ahead') {
       return {
-        message: "You've used a significant portion of your allowance ahead of schedule.",
+        message: "You've used a significant portion of your monthly allowance ahead of schedule.",
         tone: 'warning',
       };
     }
     if (pace?.status === 'below') {
       return {
-        message: 'More than half your budget is used, while spending stays below cycle pace.',
+        message: 'More than half your budget is used, while spending stays below average pace.',
         tone: 'neutral',
       };
     }
     if (daysLeft <= 4) {
       return {
-        message: `You've used ${consumedPct}% of your budget, with the cycle ending soon.`,
+        message: `You've used ${consumedPct}% of your budget, with the month ending soon.`,
         tone: 'warning',
       };
     }
     return {
-      message: "You've used more than half of your cycle allowance, broadly on pace.",
+      message: "You've used more than half of your monthly allowance, broadly on track.",
       tone: 'neutral',
     };
   }
 
-  // healthState === 'healthy' (> 50% remaining): guard against misleading reassurance early in cycle
+  // healthState === 'healthy' (> 50% remaining): guard against misleading reassurance early in period
   if (pace?.status === 'ahead') {
     return {
-      message: `You've already used ${consumedPct}% of your budget early in the cycle.`,
+      message: `You've already used ${consumedPct}% of your budget early in the month.`,
       tone: 'warning',
     };
   }
 
   if (pace?.status === 'early') {
     return {
-      message: "Early in the cycle — you're well within your available reserve.",
+      message: "Early in the month — you're well within your available balance.",
       tone: 'success',
     };
   }
 
   return {
-    message: "You're comfortably within your budget for this point in the cycle.",
+    message: "You're comfortably within your budget for this point in the month.",
     tone: 'success',
   };
 }
@@ -374,14 +374,14 @@ export function deriveAetherIntelligence(
   let omittedPace: string | null = null;
 
   if (effectiveBudget <= 0 && activeSpent === 0) {
-    omittedPace = 'Effective budget for this cycle is ₹0 with no spending recorded.';
+    omittedPace = 'Effective budget for this period is ₹0 with no spending recorded.';
   } else if (activeSpent === 0 || inCycleTxs.length === 0) {
     pace = {
       status: 'no_spend',
       tone: 'neutral',
-      summary: 'No active spending recorded yet this cycle',
+      summary: 'No active spending recorded yet this month',
       metricText: `Day ${daysElapsed} of ${daysTotal}`,
-      explanation: `0% of your ₹${formatCurrency(effectiveBudget)} target used across ${elapsedPctRounded}% of the cycle (Day ${daysElapsed} of ${daysTotal}).`,
+      explanation: `0% of your ₹${formatCurrency(effectiveBudget)} target used across ${elapsedPctRounded}% of the month (Day ${daysElapsed} of ${daysTotal}).`,
       elapsedRatio,
       spendingRatio: 0,
       paceDiffPct: -elapsedPctRounded,
@@ -394,9 +394,9 @@ export function deriveAetherIntelligence(
     pace = {
       status: 'exceeded',
       tone: 'danger',
-      summary: 'Cycle spending has exceeded your budget',
+      summary: 'Monthly spending has exceeded your budget',
       metricText: `${consumedPctRounded}% used`,
-      explanation: `${consumedPctRounded}% of your effective budget spent by Day ${daysElapsed} of ${daysTotal} (${elapsedPctRounded}% elapsed · avg ₹${formatCurrency(actualDailyAverage)}/day vs ₹${formatCurrency(dailyBudgetAllowance)}/day plan).`,
+      explanation: `${consumedPctRounded}% of your effective budget spent by Day ${daysElapsed} of ${daysTotal} (${elapsedPctRounded}% elapsed · avg ₹${formatCurrency(actualDailyAverage)}/day vs ₹${formatCurrency(dailyBudgetAllowance)}/day limit).`,
       elapsedRatio,
       spendingRatio,
       paceDiffPct,
@@ -411,8 +411,8 @@ export function deriveAetherIntelligence(
       tone: 'danger',
       summary:
         remainingFutureDays > 0
-          ? 'Cycle budget exhausted before reset'
-          : 'Cycle budget fully used on the final day',
+          ? 'Monthly budget exhausted before reset'
+          : 'Monthly budget fully used on the final day',
       metricText: '100% used',
       explanation: `100% of your ₹${formatCurrency(effectiveBudget)} budget has been spent on Day ${daysElapsed} of ${daysTotal}.`,
       elapsedRatio,
@@ -430,9 +430,9 @@ export function deriveAetherIntelligence(
       tone: heavyDay1 ? 'warning' : 'neutral',
       summary: heavyDay1
         ? `Heavy opening-day spend (${consumedPctRounded}% used)`
-        : 'Early in cycle — pace builds over several days',
+        : 'Early in month — pace builds over several days',
       metricText: `Day 1 of ${daysTotal}`,
-      explanation: `₹${formatCurrencyExact(activeSpent)} recorded on Day 1 (${consumedPctRounded}% of ₹${formatCurrency(effectiveBudget)}). Calendar pace is measured more reliably after several active days.`,
+      explanation: `₹${formatCurrencyExact(activeSpent)} recorded on Day 1 (${consumedPctRounded}% of ₹${formatCurrency(effectiveBudget)}). Daily pace stabilizes after several active days.`,
       elapsedRatio,
       spendingRatio,
       paceDiffPct,
@@ -449,10 +449,10 @@ export function deriveAetherIntelligence(
       tone: endTone,
       summary:
         remainingFutureDays === 0 && budgetState.clampedRemainingAmount > 0
-          ? 'Final day of cycle within budget'
-          : 'Final day of cycle',
+          ? 'Final day within budget'
+          : 'Final day of period',
       metricText: `${consumedPctRounded}% used`,
-      explanation: `${consumedPctRounded}% of your ₹${formatCurrency(effectiveBudget)} budget used on the final day of the cycle (${window.label}).`,
+      explanation: `${consumedPctRounded}% of your ₹${formatCurrency(effectiveBudget)} budget used on the final day (${window.label}).`,
       elapsedRatio: 1,
       spendingRatio,
       paceDiffPct,
@@ -465,9 +465,9 @@ export function deriveAetherIntelligence(
     pace = {
       status: 'ahead',
       tone: paceDiffPct >= 25 ? 'danger' : 'warning',
-      summary: 'Spending is running ahead of the cycle',
-      metricText: `${paceDiffPct}% ahead`,
-      explanation: `${consumedPctRounded}% of budget used across ${elapsedPctRounded}% of the cycle (avg ₹${formatCurrency(actualDailyAverage)}/day vs ₹${formatCurrency(dailyBudgetAllowance)}/day plan; ₹${formatCurrency(safeDailyRemaining)}/day remaining room).`,
+      summary: 'Spending faster than monthly plan',
+      metricText: `${paceDiffPct}% faster`,
+      explanation: `${consumedPctRounded}% of budget used across ${elapsedPctRounded}% of the month (avg ₹${formatCurrency(actualDailyAverage)}/day vs ₹${formatCurrency(dailyBudgetAllowance)}/day limit; ₹${formatCurrency(safeDailyRemaining)}/day remaining room).`,
       elapsedRatio,
       spendingRatio,
       paceDiffPct,
@@ -480,9 +480,9 @@ export function deriveAetherIntelligence(
     pace = {
       status: 'below',
       tone: 'success',
-      summary: 'Spending is below the expected pace',
-      metricText: `${Math.abs(paceDiffPct)}% below`,
-      explanation: `${consumedPctRounded}% of budget used across ${elapsedPctRounded}% of the cycle (avg ₹${formatCurrency(actualDailyAverage)}/day vs ₹${formatCurrency(dailyBudgetAllowance)}/day plan).`,
+      summary: 'Spending below monthly plan',
+      metricText: `${Math.abs(paceDiffPct)}% under`,
+      explanation: `${consumedPctRounded}% of budget used across ${elapsedPctRounded}% of the month (avg ₹${formatCurrency(actualDailyAverage)}/day vs ₹${formatCurrency(dailyBudgetAllowance)}/day limit).`,
       elapsedRatio,
       spendingRatio,
       paceDiffPct,
@@ -495,9 +495,9 @@ export function deriveAetherIntelligence(
     pace = {
       status: 'aligned',
       tone: 'neutral',
-      summary: 'Spending is broadly aligned with the cycle',
-      metricText: 'On pace',
-      explanation: `${consumedPctRounded}% of budget used across ${elapsedPctRounded}% of the cycle (avg ₹${formatCurrency(actualDailyAverage)}/day vs ₹${formatCurrency(dailyBudgetAllowance)}/day plan).`,
+      summary: 'Spending on track with monthly plan',
+      metricText: 'On track',
+      explanation: `${consumedPctRounded}% of budget used across ${elapsedPctRounded}% of the month (avg ₹${formatCurrency(actualDailyAverage)}/day vs ₹${formatCurrency(dailyBudgetAllowance)}/day limit).`,
       elapsedRatio,
       spendingRatio,
       paceDiffPct,
@@ -508,7 +508,7 @@ export function deriveAetherIntelligence(
     };
   }
 
-  // 2. PROJECTED END-OF-CYCLE BALANCE (Strict Reliability Gate)
+  // 2. ESTIMATED MONTH-END BALANCE (Strict Reliability Gate)
   let projection: AetherProjectedBalance | null = null;
   let omittedProjection: string | null = null;
 
@@ -526,19 +526,19 @@ export function deriveAetherIntelligence(
   if (budgetState.status !== 'active' || effectiveBudget <= 0) {
     omittedProjection =
       budgetState.status === 'exceeded'
-        ? 'Cycle budget is already exceeded.'
-        : 'Cycle reserve is exhausted.';
+        ? 'Monthly budget is already exceeded.'
+        : 'Monthly budget is exhausted.';
   } else if (remainingFutureDays < 1) {
-    omittedProjection = 'Today is the final day of the cycle.';
+    omittedProjection = 'Today is the final day of the period.';
   } else if (daysElapsed < 4) {
     omittedProjection =
-      'Omitted on Days 1–3 because early spending extrapolates unreliably.';
+      'Available after 4+ active days for a steady daily average.';
   } else if (activeSpent <= 0 || inCycleTxs.length < 3 || distinctSpendDays < 2) {
     omittedProjection =
-      'Insufficient active spending days in this cycle to estimate a steady rate.';
+      'Needs more spending days to calculate a reliable daily rate.';
   } else if (largestTxShare > 0.55) {
     omittedProjection =
-      'Omitted because one large purchase dominates current spending and would skew a linear forecast.';
+      'Omitted because one large purchase skews the daily average.';
   } else if (day1Share >= 0.65 && daysElapsed < 10) {
     omittedProjection =
       'Omitted because opening-day purchases make up most of current spending.';
@@ -576,14 +576,14 @@ export function deriveAetherIntelligence(
       tone,
       label:
         outcome === 'overspend'
-          ? 'Estimated cycle-end overspend'
-          : 'Estimated cycle-end balance',
+          ? 'Estimated month-end overspend'
+          : 'Estimated month-end balance',
       valueText,
       projectedCycleSpend,
       projectedEndBalance,
       dailyAverage: dailyAverageRounded,
       remainingFutureDays,
-      assumption: `Estimate based on your ₹${formatCurrency(dailyAverageRounded)}/day average over Days 1–${daysElapsed}, assuming a similar daily rate across the remaining ${remainingFutureDays} day${remainingFutureDays === 1 ? '' : 's'}. One-off bills will change this figure.`,
+      assumption: `Estimate based on your ₹${formatCurrency(dailyAverageRounded)}/day average over Days 1–${daysElapsed}, across the remaining ${remainingFutureDays} day${remainingFutureDays === 1 ? '' : 's'}.`,
     };
   }
 
@@ -671,9 +671,9 @@ export function deriveAetherIntelligence(
         kind: 'historical_increase',
         tone: 'warning',
         category: topHistoricalJump.category,
-        summary: `${topHistoricalJump.category} is higher than your previous cycle`,
+        summary: `${topHistoricalJump.category} is higher than last month`,
         metricText: `+${topHistoricalJump.increasePct}%`,
-        explanation: `₹${formatCurrency(topHistoricalJump.currSpent)} spent this cycle vs ₹${formatCurrency(topHistoricalJump.prevSpent)} in ${window.previousLabel}.`,
+        explanation: `₹${formatCurrency(topHistoricalJump.currSpent)} spent this month vs ₹${formatCurrency(topHistoricalJump.prevSpent)} in ${window.previousLabel}.`,
         currentSpent: topHistoricalJump.currSpent,
       };
     }
@@ -710,9 +710,9 @@ export function deriveAetherIntelligence(
           kind: 'concentration',
           tone: shareOfBudgetPct >= 35 ? 'warning' : 'neutral',
           category: candidate.category,
-          summary: `${candidate.category} accounts for ${shareOfSpendPct}% of this cycle's spending`,
+          summary: `${candidate.category} accounts for ${shareOfSpendPct}% of this month's spending`,
           metricText: `₹${formatCurrency(candidate.spent)}`,
-          explanation: `${candidate.count} transaction${candidate.count === 1 ? '' : 's'} totaling ₹${formatCurrencyExact(candidate.spent)} (${shareOfBudgetPct}% of your cycle budget).`,
+          explanation: `${candidate.count} transaction${candidate.count === 1 ? '' : 's'} totaling ₹${formatCurrencyExact(candidate.spent)} (${shareOfBudgetPct}% of your monthly budget).`,
           currentSpent: candidate.spent,
         };
       }
@@ -721,8 +721,8 @@ export function deriveAetherIntelligence(
     if (!categoryAttention) {
       omittedCategory =
         inCycleTxs.length === 0
-          ? 'No category spending recorded this cycle.'
-          : 'No category stands out against limits, prior cycles, or total spend share.';
+          ? 'No category spending recorded this month.'
+          : 'No category stands out against limits, prior months, or total spend share.';
     }
   }
 

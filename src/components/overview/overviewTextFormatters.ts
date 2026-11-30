@@ -19,7 +19,7 @@ export function formatSafeDailySubtext(
   const futureDays = Math.max(0, Math.round(remainingFutureDays));
 
   if (futureDays <= 0) {
-    return 'Final day of cycle';
+    return 'Final day of period';
   }
   return `For next ${futureDays} ${futureDays === 1 ? 'day' : 'days'}`;
 }
@@ -30,12 +30,12 @@ export function buildTrajectorySubtitle(flags: {
   hasCategory: boolean;
 }): string {
   const parts: string[] = [];
-  if (flags.hasPace) parts.push('daily burn vs. target');
-  if (flags.hasProjection) parts.push('cycle-end projection');
+  if (flags.hasPace) parts.push('daily spend vs. limit');
+  if (flags.hasProjection) parts.push('estimated month-end');
   if (flags.hasCategory) parts.push('category watch');
 
   if (parts.length === 0) {
-    return 'Cycle pacing and spend trajectory';
+    return 'Monthly spending pace & cashflow';
   }
   const joined =
     parts.length === 1
@@ -50,9 +50,9 @@ export function formatTrajectoryProjectionTitle(
   outcome: AetherProjectedBalance['outcome']
 ): string {
   if (outcome === 'overspend') {
-    return 'Projected cycle-end overspend';
+    return 'Estimated month-end overspend';
   }
-  return 'Cycle-end projection';
+  return 'Estimated month-end';
 }
 
 export function formatRecurringSubtitle(subtitle: string, itemTitle: string): string {

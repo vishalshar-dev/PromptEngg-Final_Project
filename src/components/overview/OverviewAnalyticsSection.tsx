@@ -126,7 +126,7 @@ export function OverviewAnalyticsSection({
         ? 'Daily expenditure over the last 14 days'
         : `Daily expenditure across ${radarOverview.window.label}`
       : chartMode === 'weekly'
-        ? `Weekly spending trajectory · ${radarOverview.window.label}`
+        ? `Weekly spending breakdown · ${radarOverview.window.label}`
         : `Top spending categories · ${radarOverview.window.label}`;
 
   return (
@@ -224,7 +224,7 @@ export function OverviewAnalyticsSection({
                   ₹{formatCurrencyExact(radarOverview.avgDailySpend)}
                 </p>
                 <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                  Across {radarOverview.window.elapsedDays}d in cycle
+                  Across {radarOverview.window.elapsedDays}d this month
                 </p>
               </div>
               <div className="min-w-0 pl-3 border-l border-[var(--border-subtle)]">
@@ -244,7 +244,7 @@ export function OverviewAnalyticsSection({
               </div>
               <div className="col-span-2 sm:col-span-1 min-w-0 pt-2 sm:pt-0 border-t sm:border-t-0 sm:pl-3 sm:border-l border-[var(--border-subtle)]">
                 <p className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
-                  {radarOverview.spendDeltaPct !== null ? 'Vs prior period' : 'Avg ticket'}
+                  {radarOverview.spendDeltaPct !== null ? 'Vs last month' : 'Avg ticket'}
                 </p>
                 {radarOverview.spendDeltaPct !== null ? (
                   <>

@@ -34,7 +34,14 @@ import {
 } from '../../utils/warRoomEngine';
 import { computeUpcomingCommitments } from '../../utils/pennyEngine';
 import { AetherBudgetHud } from './AetherBudgetHud';
+import { AetherCapsuleModal } from './AetherCapsuleModal';
+import { AetherTriggerButton } from './AetherTriggerButton';
 import { deriveCapsuleBudgetState } from './capsule/capsuleBudgetState';
+import {
+  deriveAetherHudModel,
+  type AetherHudStateKey,
+  type AetherHudTone,
+} from './capsule/aetherHudModel';
 import { deriveAetherIntelligence } from './capsule/aetherIntelligence';
 import { OverviewAnalyticsSection } from './OverviewAnalyticsSection';
 import { OverviewAttentionSection } from './OverviewAttentionSection';
@@ -78,6 +85,7 @@ export function OverviewDashboard({ onNavigate }: OverviewDashboardProps) {
   );
 
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
+  const [aetherModalOpen, setAetherModalOpen] = useState(false);
 
   const now = new Date();
   const greeting = getGreeting(now.getHours());
@@ -147,6 +155,8 @@ export function OverviewDashboard({ onNavigate }: OverviewDashboardProps) {
     [transactions, totalBudget, budgetResetDay, budgetRolloverEnabled]
   );
 
+  const hud = useMemo(() => deriveAetherHudModel(budgetState), [budgetState]);
+
   const aetherIntelligence = useMemo(
     () =>
       deriveAetherIntelligence({
@@ -157,6 +167,29 @@ export function OverviewDashboard({ onNavigate }: OverviewDashboardProps) {
       }),
     [budgetState, transactions, categoryLimits, categoryCaps]
   );
+
+  const effectiveStatusLabel =
+    hud.stateKey === 'healthy' && aetherIntelligence.pace?.status === 'ahead'
+      ? 'Early pace elevated'
+      : hud.statusLabel;
+  const effectiveStatusStateKey: AetherHudStateKey =
+    hud.stateKey === 'healthy' && aetherIntelligence.pace?.status === 'ahead'
+      ? 'caution'
+      : hud.stateKey;
+  const effectiveTone: AetherHudTone =
+    hud.stateKey === 'healthy' && aetherIntelligence.pace?.status === 'ahead'
+      ? 'warning'
+      : hud.tone;
+
+  const topCategory = useMemo(() => {
+    const first = categoriesResult.categories.find((c) => c.totalSpent > 0);
+    if (!first) return null;
+    return {
+      category: first.category,
+      totalSpent: first.totalSpent,
+      sharePct: first.sharePct,
+    };
+  }, [categoriesResult.categories]);
 
   const anomalies = useMemo(
     () =>
@@ -239,18 +272,25 @@ export function OverviewDashboard({ onNavigate }: OverviewDashboardProps) {
 
   return (
     <div className="space-y-5">
-      {/* Header: Command Center Greeting, Cycle Context & Primary Actions */}
+      {/* Header: Command Center Greeting, Window Context & Primary Actions */}
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
             {formattedDate}
-            {budgetState.cycleLabel ? ` · Cycle ${budgetState.cycleLabel}` : ''}
+            {budgetState.cycleLabel ? ` · ${budgetState.cycleLabel}` : ''}
           </p>
           <h1 className="text-[26px] sm:text-[30px] font-bold font-display tracking-tight text-[var(--text-primary)] mt-0.5 leading-tight">
             {greeting}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+          <AetherTriggerButton
+            onClick={() => setAetherModalOpen(true)}
+            remainingPct={hud.remainingPct}
+            tone={effectiveTone}
+            isConfigured={hud.showFinancialNumbers}
+          />
+
           {transactions.length === 0 ? (
             <button
               type="button"
@@ -308,13 +348,14 @@ export function OverviewDashboard({ onNavigate }: OverviewDashboardProps) {
         </div>
       </header>
 
-      {/* Sections 1, 2 & 3: Flagship Financial Hero + Dedicated AETHER Showcase + Budget Trajectory */}
+      {/* Flagship Financial Command Deck */}
       <AetherBudgetHud
         onNavigate={onNavigate}
         commitmentsSummary={commitmentsSummary}
+        topCategory={topCategory}
       />
 
-      {/* Section 4: Spending Analytics + Category Intelligence */}
+      {/* Spending Analytics + Category Intelligence */}
       <OverviewAnalyticsSection
         activeTransactionCount={activeTransactions.length}
         dailyTrendsResult={dailyTrendsResult}
@@ -397,6 +438,18 @@ export function OverviewDashboard({ onNavigate }: OverviewDashboardProps) {
         onClose={() => setAddExpenseOpen(false)}
         mode="create"
         defaultSplitEnabled={false}
+      />
+
+      <AetherCapsuleModal
+        isOpen={aetherModalOpen}
+        onClose={() => setAetherModalOpen(false)}
+        budgetState={budgetState}
+        hud={hud}
+        intelligence={aetherIntelligence}
+        commitmentsSummary={commitmentsSummary}
+        effectiveStatusLabel={effectiveStatusLabel}
+        effectiveStatusStateKey={effectiveStatusStateKey}
+        effectiveTone={effectiveTone}
       />
     </div>
   );

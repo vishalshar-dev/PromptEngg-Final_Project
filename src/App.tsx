@@ -95,7 +95,7 @@ export default function App() {
       setShopSectionSignal((n) => n + 1);
     }
     if (safeSection === 'insights') {
-      if (subTab === 'radar' || subTab === 'prices' || subTab === 'penny') {
+      if (subTab === 'radar' || subTab === 'prices' || subTab === 'penny' || subTab === 'market') {
         setInsightsInitialTab(
           subTab === 'prices' && !featureSettings.showPriceTracker ? 'radar' : subTab
         );
