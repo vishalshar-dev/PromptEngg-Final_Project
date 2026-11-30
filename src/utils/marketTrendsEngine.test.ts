@@ -279,3 +279,17 @@ test('extractGroqGroundingFromResponse safely extracts executed_tools results an
   assert.equal(normalized.executiveBrief, 'Retail grocery inflation remained contained this week.');
   assert.equal(normalized.sources.length, 2);
 });
+
+test('buildProductLivePriceQuery formats clean bounded query with package size and user paid baseline', async () => {
+  const { buildProductLivePriceQuery } = await import('./marketTrendsEngine');
+  const q = buildProductLivePriceQuery({
+    productName: 'Amul Taaza Toned Milk',
+    packageSize: '1 L',
+    unitOfMeasurement: 'L',
+    latestPrice: 58,
+  });
+  assert.ok(q.includes('Amul Taaza Toned Milk 1 L'));
+  assert.ok(q.includes('Blinkit Zepto BigBasket'));
+  assert.ok(q.includes('Rs 58/L'));
+  assert.ok(q.length <= 140);
+});

@@ -15,8 +15,15 @@ import {
   TrendingUp,
   Plus,
   X,
+  FileJson,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useAppStore, type ParsedReceiptItem } from '../../store/useStore';
+import {
+  buildScannedAuditReportData,
+  downloadAuditReportFile,
+  type AuditExportFormat,
+} from '../../utils/auditReportExport';
 import {
   enrichReceiptWithCatalog,
   normalizeScannedReceipt,
@@ -133,6 +140,10 @@ export function ReceiptUploader() {
 
   const [savedIdx, setSavedIdx] = useState<number | null>(null);
   const [importedIdx, setImportedIdx] = useState<number | null>(null);
+  const [downloadedAudit, setDownloadedAudit] = useState<{
+    idx: number;
+    format: AuditExportFormat;
+  } | null>(null);
   const [recordFeedback, setRecordFeedback] = useState<{
     idx: number;
     message: string;
@@ -450,6 +461,39 @@ export function ReceiptUploader() {
     });
     setSavedIdx(receiptIndex);
     setTimeout(() => setSavedIdx(null), 2000);
+  };
+
+  const handleDownloadScannedAudit = (
+    receiptIndex: number,
+    format: AuditExportFormat
+  ) => {
+    const rawReceipt = parsedReceipts[receiptIndex];
+    if (!rawReceipt) return;
+    const enriched = rawReceipt.items.some(
+      (i) => !i.category || i.isNewCatalogItem === undefined
+    )
+      ? enrichReceiptWithCatalog(rawReceipt, items, priceObservations, categories)
+      : rawReceipt;
+
+    const state = useAppStore.getState();
+    const report = buildScannedAuditReportData({
+      reportType: 'single-receipt-audit',
+      parsedReceipts: [enriched],
+      totalBudget: state.totalBudget,
+      sessionBudget: state.sessionBudget,
+      transactions: state.transactions,
+    });
+    downloadAuditReportFile({
+      report,
+      format,
+      scopeLabel: `${enriched.merchant}-audit`,
+    });
+    setDownloadedAudit({ idx: receiptIndex, format });
+    window.setTimeout(() => {
+      setDownloadedAudit((prev) =>
+        prev?.idx === receiptIndex && prev?.format === format ? null : prev
+      );
+    }, 2000);
   };
 
   const handleItemCategoryChange = (
@@ -1247,6 +1291,59 @@ export function ReceiptUploader() {
                         </>
                       )}
                     </button>
+                  </div>
+
+                  {/* Download Scanned Audit Report (JSON / CSV) */}
+                  <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                      Download audit report
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadScannedAudit(idx, 'json')}
+                        aria-label={`Download ${receipt.merchant} scanned audit report as JSON`}
+                        className={`px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border transition-colors inline-flex items-center gap-1.5 ${
+                          downloadedAudit?.idx === idx && downloadedAudit?.format === 'json'
+                            ? 'bg-[var(--accent-success-soft)] text-[var(--accent-success-ink)] border-[var(--accent-success-border)]'
+                            : 'btn-secondary'
+                        }`}
+                      >
+                        {downloadedAudit?.idx === idx && downloadedAudit?.format === 'json' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                            JSON saved
+                          </>
+                        ) : (
+                          <>
+                            <FileJson className="w-3.5 h-3.5 text-[var(--accent-ink)]" strokeWidth={2.25} />
+                            JSON
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadScannedAudit(idx, 'csv')}
+                        aria-label={`Download ${receipt.merchant} scanned audit report as CSV`}
+                        className={`px-2.5 py-1.5 rounded-lg text-[12px] font-semibold border transition-colors inline-flex items-center gap-1.5 ${
+                          downloadedAudit?.idx === idx && downloadedAudit?.format === 'csv'
+                            ? 'bg-[var(--accent-success-soft)] text-[var(--accent-success-ink)] border-[var(--accent-success-border)]'
+                            : 'btn-secondary'
+                        }`}
+                      >
+                        {downloadedAudit?.idx === idx && downloadedAudit?.format === 'csv' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                            CSV saved
+                          </>
+                        ) : (
+                          <>
+                            <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--accent-success-ink)]" strokeWidth={2.25} />
+                            CSV
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>

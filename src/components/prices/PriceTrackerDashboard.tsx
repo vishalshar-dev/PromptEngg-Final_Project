@@ -34,6 +34,7 @@ import { PriceComparison } from './PriceComparison';
 import { PriceHistoryTable } from './PriceHistoryTable';
 import { PriceAlertManager } from './PriceAlertManager';
 import { CategoryPriceAnalytics } from './CategoryPriceAnalytics';
+import { ProductLiveMarketCheck } from './ProductLiveMarketCheck';
 
 type TrackerSection = 'overview' | 'alerts' | 'categories';
 
@@ -462,6 +463,8 @@ export function PriceTrackerDashboard({
               </div>
             </div>
           </div>
+
+          <ProductLiveMarketCheck summary={selectedSummary} />
 
           <PriceHistoryChart
             observations={selectedSummary.compatibleObservations}

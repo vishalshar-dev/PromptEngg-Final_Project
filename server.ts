@@ -1832,15 +1832,78 @@ async function startServer() {
       };
 
       const startedAt = Date.now();
-      const groqUsable = hasUsableGroqKey();
       const geminiUsable = hasUsableGeminiKey();
-      const skipGroqDueToCooldown =
-        isProviderInCooldown('groq') && geminiUsable && !isProviderInCooldown('gemini');
+      const groqUsable = hasUsableGroqKey();
+      const skipGeminiDueToCooldown =
+        isProviderInCooldown('gemini') && groqUsable && !isProviderInCooldown('groq');
 
       let marketLastErr: unknown = null;
 
-      // 1. Primary Live Search: Groq (compound / gpt-oss browser_search)
-      if (groqUsable && !skipGroqDueToCooldown) {
+      // 1. Primary Search Grounding: Gemini (gemini-4-hydrogen with tools: [{ googleSearch: {} }])
+      if (geminiUsable && !skipGeminiDueToCooldown) {
+        try {
+          let modelUsed = isModelInCooldown('gemini-4-hydrogen')
+            ? 'gemini-3.1-flash-lite'
+            : 'gemini-4-hydrogen';
+
+          const response = await runWithGeminiFallback('market-trends', async (ai) => {
+            if (isModelInCooldown('gemini-4-hydrogen')) {
+              modelUsed = 'gemini-3.1-flash-lite';
+              return await runGroundedMarketModel(ai, modelUsed, 16500);
+            }
+
+            try {
+              modelUsed = 'gemini-4-hydrogen';
+              const primaryRes = await runGroundedMarketModel(ai, modelUsed, 16500);
+              clearModelCooldown('gemini-4-hydrogen');
+              return primaryRes;
+            } catch (primaryErr) {
+              const parsedPrimary = extractReadableError(primaryErr);
+              if (
+                !isTransientUpstreamError(
+                  parsedPrimary.status,
+                  parsedPrimary.message,
+                  parsedPrimary.code
+                )
+              ) {
+                throw primaryErr;
+              }
+              markModelCooldown('gemini-4-hydrogen');
+              await sleep(250);
+              modelUsed = 'gemini-3.1-flash-lite';
+              return await runGroundedMarketModel(ai, modelUsed, 16500);
+            }
+          });
+
+          clearProviderCooldown('gemini');
+          const groundingMetadata = response.candidates?.[0]?.groundingMetadata;
+          const normalized = normalizeMarketTrendsPayload({
+            rawText: response.text ?? '',
+            groundingMetadata,
+            context: sanitizedContext,
+            provider: 'gemini',
+            model: modelUsed,
+          });
+
+          console.info(
+            `[market-trends] Gemini Search Grounding via ${modelUsed} (${normalized.sources.length} sources) in ${Date.now() - startedAt}ms`
+          );
+          res.json(normalized);
+          return;
+        } catch (geminiErr) {
+          marketLastErr = geminiErr;
+          const parsedGemini = extractReadableError(geminiErr);
+          if (isTransientUpstreamError(parsedGemini.status, parsedGemini.message, parsedGemini.code)) {
+            markProviderCooldown('gemini');
+          }
+          console.warn(
+            `[market-trends] Gemini Search Grounding unavailable (${parsedGemini.status}): ${redactSecretValues(parsedGemini.message)}`
+          );
+        }
+      }
+
+      // 2. Fallback Live Search: Groq (compound / gpt-oss browser_search) when Gemini is unavailable
+      if (groqUsable && !isProviderInCooldown('groq')) {
         try {
           const groqSearchPrompt = prompt.replace(
             'Use Google Search to find the latest verified Indian retail',
@@ -1865,76 +1928,18 @@ async function startServer() {
           });
 
           console.info(
-            `[market-trends] Groq web search via ${groqResult.model} (${normalized.sources.length} sources) in ${Date.now() - startedAt}ms`
+            `[market-trends] Groq web search fallback via ${groqResult.model} (${normalized.sources.length} sources) in ${Date.now() - startedAt}ms`
           );
           res.json(normalized);
           return;
         } catch (groqErr) {
-          marketLastErr = groqErr;
+          if (!marketLastErr) {
+            marketLastErr = groqErr;
+          }
           const parsedGroq = extractReadableError(groqErr);
           console.warn(
-            `[market-trends] Groq search unavailable (${parsedGroq.status}): ${redactSecretValues(parsedGroq.message)}`
+            `[market-trends] Groq fallback search failed (${parsedGroq.status}): ${redactSecretValues(parsedGroq.message)}`
           );
-        }
-      }
-
-      // 2. Secondary Live Search Fallback: Gemini with Google Search Grounding
-      if (geminiUsable && !isProviderInCooldown('gemini')) {
-        try {
-          let modelUsed = isModelInCooldown('gemini-4-hydrogen')
-            ? 'gemini-3.1-flash-lite'
-            : 'gemini-4-hydrogen';
-
-          const response = await runWithGeminiFallback('market-trends', async (ai) => {
-            if (isModelInCooldown('gemini-4-hydrogen')) {
-              modelUsed = 'gemini-3.1-flash-lite';
-              return await runGroundedMarketModel(ai, modelUsed, 15500);
-            }
-
-            try {
-              modelUsed = 'gemini-4-hydrogen';
-              const primaryRes = await runGroundedMarketModel(ai, modelUsed, 14500);
-              clearModelCooldown('gemini-4-hydrogen');
-              return primaryRes;
-            } catch (primaryErr) {
-              const parsedPrimary = extractReadableError(primaryErr);
-              if (
-                !isTransientUpstreamError(
-                  parsedPrimary.status,
-                  parsedPrimary.message,
-                  parsedPrimary.code
-                )
-              ) {
-                throw primaryErr;
-              }
-              markModelCooldown('gemini-4-hydrogen');
-              await sleep(250);
-              modelUsed = 'gemini-3.1-flash-lite';
-              return await runGroundedMarketModel(ai, modelUsed, 15500);
-            }
-          });
-
-          clearProviderCooldown('gemini');
-          const groundingMetadata = response.candidates?.[0]?.groundingMetadata;
-          const normalized = normalizeMarketTrendsPayload({
-            rawText: response.text ?? '',
-            groundingMetadata,
-            context: sanitizedContext,
-            provider: 'gemini',
-            model: modelUsed,
-          });
-
-          console.info(
-            `[market-trends] Gemini grounded brief via ${modelUsed} (${normalized.sources.length} sources) in ${Date.now() - startedAt}ms`
-          );
-          res.json(normalized);
-          return;
-        } catch (geminiErr) {
-          marketLastErr = geminiErr;
-          const parsedGemini = extractReadableError(geminiErr);
-          if (isTransientUpstreamError(parsedGemini.status, parsedGemini.message, parsedGemini.code)) {
-            markProviderCooldown('gemini');
-          }
         }
       }
 

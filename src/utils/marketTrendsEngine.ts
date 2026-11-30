@@ -271,6 +271,24 @@ export function sanitizeMarketContextInput(raw: unknown): MarketTrendContext {
   };
 }
 
+export function buildProductLivePriceQuery(params: {
+  productName: string;
+  packageSize?: string;
+  unitOfMeasurement?: string;
+  latestPrice?: number;
+}): string {
+  const name = cleanLabel(params.productName, 64);
+  const size = cleanLabel(params.packageSize ?? params.unitOfMeasurement ?? '', 24);
+  const priceNote =
+    typeof params.latestPrice === 'number' && Number.isFinite(params.latestPrice) && params.latestPrice > 0
+      ? ` (user latest paid Rs ${Math.round(params.latestPrice)}/${cleanLabel(params.unitOfMeasurement ?? 'unit', 12)})`
+      : '';
+  return cleanLabel(
+    `${name}${size ? ` ${size}` : ''} current retail price India Blinkit Zepto BigBasket${priceNote}`,
+    140
+  );
+}
+
 export function buildMarketTrendsPrompt(context: MarketTrendContext, todayIso: string): string {
   const categoriesSummary =
     context.topCategories.length > 0
